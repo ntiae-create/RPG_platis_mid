@@ -4,10 +4,11 @@ import { normalizeCharName } from "./types";
 import { hilakKit } from "./hilak";
 import { aylesKit } from "./ayles";
 import { carraraKit } from "./carrara";
+import { randelKit } from "./randel";
 import { brasaoLevelFromXp } from "@/data/progression";
 
 /** Todos os kits registrados */
-export const CHARACTER_KITS: CharacterKit[] = [hilakKit, aylesKit, carraraKit];
+export const CHARACTER_KITS: CharacterKit[] = [hilakKit, aylesKit, carraraKit, randelKit];
 
 export function getCharacterKit(ch: Pick<Character, "name" | "id">): CharacterKit | null {
   const n = normalizeCharName(ch.name);
@@ -35,4 +36,4 @@ export function getKitSkill(
 }
 
 export * from "./types";
-export { hilakKit, aylesKit, carraraKit };
+export { hilakKit, aylesKit, carraraKit, randelKit };
