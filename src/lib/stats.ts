@@ -470,6 +470,10 @@ export function createCharacter(input: {
 
     poolPoints: 0,
 
+    rootPoints: 0,
+
+    unlockedTreeNodes: [],
+
     allocated: {},
 
     current: {

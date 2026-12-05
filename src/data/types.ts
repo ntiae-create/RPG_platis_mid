@@ -521,6 +521,12 @@ export type Character = {
   attrPoints: number;
   poolPoints: number;
 
+  /** Pontos de raízes não gastos (árvore do personagem). */
+  rootPoints?: number;
+
+  /** IDs dos nós da árvore do personagem já desbloqueados. */
+  unlockedTreeNodes?: string[];
+
   allocated: Partial<Stats>;
 
   current: {

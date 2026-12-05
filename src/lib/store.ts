@@ -69,6 +69,7 @@ import {
   type HraesvelgrMeta,
 } from "@/data/world-boss-kits";
 import { getCharacterKit, getKitSkill } from "@/data/character-kits";
+import { canUnlockTreeNode, getCharacterTree } from "@/data/character-trees";
 import { rollDie } from "@/lib/utils";
 import { parseSkillCommands, normalizeSkillPercent } from "./skill-command-runtime";
 import type { TradeProposal, TradeCurrencyOffer, TradeKind } from "./trade/types";
@@ -513,6 +514,10 @@ type AppState = {
   removeShopListing: (itemId: string) => void;
   buyFromShop: (characterId: string, itemId: string) => boolean;
   grantCurrency: (characterId: string, amount: { bronze?: number; silver?: number; gold?: number; platinum?: number }) => void;
+  /** Dá pontos de raízes ao personagem (recompensa de missão). */
+  grantRootPoints: (characterId: string, amount: number) => void;
+  /** Desbloqueia um nó da árvore do personagem gastando 1 ponto de raiz. */
+  unlockTreeNode: (characterId: string, nodeId: string) => boolean;
   disarmTrap: () => void;
 };
 
@@ -5688,6 +5693,35 @@ export const usePlatis = create<AppState>()(
         };
         if (s.characters[characterId]) get().patchCharacter(characterId, { currency });
         if (s.npcs[characterId]) get().updateNpc(characterId, { currency });
+      },
+
+      grantRootPoints: (characterId, amount) => {
+        const s = get();
+        const ch = s.characters[characterId] ?? s.npcs[characterId];
+        if (!ch) return;
+        const rootPoints = Math.max(0, (ch.rootPoints ?? 0) + Math.floor(amount));
+        if (s.characters[characterId]) get().patchCharacter(characterId, { rootPoints });
+        if (s.npcs[characterId]) get().updateNpc(characterId, { rootPoints });
+      },
+
+      unlockTreeNode: (characterId, nodeId) => {
+        const s = get();
+        const ch = s.characters[characterId] ?? s.npcs[characterId];
+        if (!ch) return false;
+        const tree = getCharacterTree(ch);
+        if (!tree) return false;
+        const unlocked = ch.unlockedTreeNodes ?? [];
+        const points = ch.rootPoints ?? 0;
+        if (!canUnlockTreeNode(tree, unlocked, points, nodeId).ok) return false;
+        const node = tree.nodes.find((n) => n.id === nodeId);
+        if (!node) return false;
+        const patch = {
+          rootPoints: points - (node.cost ?? 1),
+          unlockedTreeNodes: [...unlocked, nodeId],
+        };
+        if (s.characters[characterId]) get().patchCharacter(characterId, patch);
+        if (s.npcs[characterId]) get().updateNpc(characterId, patch);
+        return true;
       },
 
 
