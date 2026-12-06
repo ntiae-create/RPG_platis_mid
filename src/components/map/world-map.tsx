@@ -33,7 +33,7 @@ export function WorldMap() {
               : "border-line text-muted",
           )}
         >
-          Exploração 3D
+          Exploração 2D
         </button>
         <button
           type="button"
