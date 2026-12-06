@@ -111,6 +111,7 @@ import {
   canMoveParticipant,
   clampArenaPos,
   movementCost,
+  resolveArenaSelfId,
 } from "./combat-arena";
 import {
   emptyPassiveState,
@@ -344,6 +345,12 @@ type AppState = {
   version: number;
   role: Role | null;
   selfId: string | null;
+  /**
+   * Nome declarado pelo jogador no seletor "Sou o..." da arena — o
+   * vínculo por nome de quem ele controla (ver combat-arena.ts).
+   * Persistido: sobrevive a recarregar a página.
+   */
+  arenaIdentityName: string | null;
   characters: Record<string, Character>;
   npcs: Record<string, Character>;
   shopCatalog: InventoryItem[];
@@ -457,6 +464,8 @@ type AppState = {
   selectFighter: (which: "attacker" | "defender", id: string | null) => void;
   toggleCombatParticipant: (id: string) => void;
   moveCombatParticipant: (id: string, x: number, y: number) => void;
+  /** Declara o nome do personagem que o jogador controla na arena. */
+  setArenaIdentityName: (name: string | null) => void;
   setAllowBossEscape: (value: boolean) => void;
   startCombat: () => void;
   setCombatArena: (arenaId: string) => void;
@@ -547,6 +556,7 @@ function empty(): Pick<
   | "version"
   | "role"
   | "selfId"
+  | "arenaIdentityName"
   | "characters"
   | "npcs"
   | "trades"
@@ -598,6 +608,7 @@ function empty(): Pick<
     version: SAVE_VERSION,
     role: null,
     selfId: null,
+    arenaIdentityName: null,
     characters: {},
     npcs: {},
     trades: [],
@@ -1717,9 +1728,16 @@ export const usePlatis = create<AppState>()(
         const state = get();
         if (!state.combatParticipants.includes(id)) return;
         // Dono do movimento: o mestre move todo mundo; o jogador move
-        // só o próprio personagem (s.selfId). Sem isso qualquer um
-        // movia qualquer token no grid.
-        if (!canMoveParticipant(state.role, state.selfId, id)) return;
+        // só o próprio personagem, pelo vínculo por NOME (o nome
+        // declarado no seletor "Sou o..." resolve para o id — ver
+        // combat-arena.ts). Sem isso qualquer um movia qualquer token.
+        const ownId = resolveArenaSelfId(
+          state.role,
+          state.arenaIdentityName,
+          state.characters,
+          state.selfId,
+        );
+        if (!canMoveParticipant(state.role, ownId, id)) return;
 
         const from = state.combatPositions[id] ?? {
           x: state.combatEnemies[id] ? 14 : 1,
@@ -3513,6 +3531,9 @@ export const usePlatis = create<AppState>()(
       },
 
       setCombatArena: (arenaId) => set({ combatArena: arenaId }),
+
+      setArenaIdentityName: (name) =>
+        set({ arenaIdentityName: name ? name.trim() : null }),
 
       setWarriorStance: (characterId, stance) => {
         const s = get();
@@ -5938,6 +5959,7 @@ export const usePlatis = create<AppState>()(
         version: s.version,
         role: s.role,
         selfId: s.selfId,
+        arenaIdentityName: s.arenaIdentityName,
         characters: s.characters,
         npcs: s.npcs,
         quests: s.quests,

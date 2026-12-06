@@ -18,6 +18,7 @@ import {
   cellKey,
   cellsWithin,
   manhattan,
+  resolveArenaSelfId,
   skillRangeInfo,
 } from "@/lib/combat-arena";
 import type { CombatMoveP2PMessage } from "@/lib/multiplayer/skill-events";
@@ -77,6 +78,16 @@ const nextTurn = usePlatis((s) => s.nextTurn);
   const combatMovement = usePlatis((s) => s.combatMovement);
   const moveCombatParticipant = usePlatis((s) => s.moveCombatParticipant);
   const selfId = usePlatis((s) => s.selfId);
+  // Vínculo por nome: quem o jogador controla é o personagem do nome
+  // declarado no seletor "Sou o..." (sem declaração, o próprio
+  // personagem dele). O mestre não precisa de vínculo.
+  const arenaIdentityName = usePlatis((s) => s.arenaIdentityName);
+  const setArenaIdentityName = usePlatis((s) => s.setArenaIdentityName);
+  const ownId = useMemo(
+    () => resolveArenaSelfId(role, arenaIdentityName, characters, selfId),
+    [role, arenaIdentityName, characters, selfId],
+  );
+  const ownName = ownId ? characters[ownId]?.name ?? null : null;
   // Skill em prévia: primeiro clique seleciona (mostra a área no grid),
   // segundo clique (ou "Rolar agora") executa. "kit:<id>" ou id da skill.
   const [previewSkillId, setPreviewSkillId] = useState<string | null>(null);
@@ -95,19 +106,27 @@ const nextTurn = usePlatis((s) => s.nextTurn);
   const disarm = usePlatis((s) => s.disarmTrap);
 
   const canMoveHere = useCallback(
-    (id: string) => canMoveParticipant(role, selfId, id),
-    [role, selfId],
+    (id: string) => canMoveParticipant(role, ownId, id),
+    [role, ownId],
   );
 
   // Move local (otimista) + avisa o mestre por P2P, que aplica com
   // autoridade e sincroniza todo mundo pelo snapshot de combate.
+  // A mensagem leva o nome declarado: é ele que prova ao mestre que
+  // quem move é o dono do personagem.
   const sendCombatMove = useCallback((id: string, x: number, y: number) => {
     moveCombatParticipant(id, x, y);
     if (role !== "mestre") {
-      const detail: CombatMoveP2PMessage = { type: "combat-move", characterId: id, x, y };
+      const detail: CombatMoveP2PMessage = {
+        type: "combat-move",
+        characterId: id,
+        playerName: arenaIdentityName ?? ownName ?? "",
+        x,
+        y,
+      };
       window.dispatchEvent(new CustomEvent("platis-combat-move", { detail }));
     }
-  }, [moveCombatParticipant, role]);
+  }, [moveCombatParticipant, role, arenaIdentityName, ownName]);
 
   const moveArenaBy = useCallback((id: string, dx: number, dy: number) => {
     if (!canMoveHere(id)) return;
@@ -157,14 +176,14 @@ const nextTurn = usePlatis((s) => s.nextTurn);
     return () => window.removeEventListener("keydown", onArenaKeyDown);
   }, [combatActive, combatMode, movingParticipantId, moveArenaBy]);
 
-  // Jogador: o token selecionado é sempre o próprio personagem — os
-  // outros nem são clicáveis (ver os chips abaixo).
+  // Jogador: o token selecionado é sempre o próprio personagem (pelo
+  // vínculo por nome) — os outros nem são clicáveis (ver os chips).
   useEffect(() => {
     if (!combatActive || combatMode === "world-boss") return;
     if (role === "mestre") return;
-    if (!selfId || !combatParticipants.includes(selfId)) return;
-    if (movingParticipantId !== selfId) setMovingParticipantId(selfId);
-  }, [combatActive, combatMode, role, selfId, combatParticipants, movingParticipantId]);
+    if (!ownId || !combatParticipants.includes(ownId)) return;
+    if (movingParticipantId !== ownId) setMovingParticipantId(ownId);
+  }, [combatActive, combatMode, role, ownId, combatParticipants, movingParticipantId]);
 
   // A prévia é da skill do atacante atual; trocou o atacante, limpa.
   useEffect(() => {
@@ -240,6 +259,11 @@ const nextTurn = usePlatis((s) => s.nextTurn);
     roster.push(enemy);
   }
 
+  // Personagens jogadores no combate (para o seletor "Sou o...").
+  const playerFighters = combatParticipants
+    .map((id) => characters[id])
+    .filter((ch): ch is Character => Boolean(ch) && !ch.isMaster);
+
   if (combatMode === "world-boss") {
     return <WorldBossCombatPanel />;
   }
@@ -275,7 +299,9 @@ const nextTurn = usePlatis((s) => s.nextTurn);
                   ? movingParticipantId
                     ? "Escolha uma direção"
                     : "Selecione um participante"
-                  : "Você move só o seu personagem"}
+                  : ownName
+                    ? `Você move: ${ownName}`
+                    : "Você move só o seu personagem"}
               </span>
             </div>
 
@@ -291,6 +317,26 @@ const nextTurn = usePlatis((s) => s.nextTurn);
                     <option key={file} value={file}>{label}</option>
                   ))}
                 </select>
+              </div>
+            )}
+            {role === "jogador" && (
+              <div className="mt-3">
+                <label className="mb-1 block text-xs text-muted">Sou o...</label>
+                <select
+                  className="h-10 w-full rounded-md border border-line bg-raised px-3 text-sm"
+                  value={arenaIdentityName ?? ownName ?? ""}
+                  onChange={(event) => setArenaIdentityName(event.target.value || null)}
+                >
+                  <option value="">Escolher personagem...</option>
+                  {playerFighters.map((ch) => (
+                    <option key={ch.id} value={ch.name}>{ch.name}</option>
+                  ))}
+                </select>
+                <p className="mt-1 text-[10px] text-muted">
+                  {ownName
+                    ? `Você move ${ownName} — o vínculo é pelo nome, igual ao kit e à árvore dele.`
+                    : "Escolha quem você é para mover o seu personagem na arena."}
+                </p>
               </div>
             )}
             <div className="mt-2 flex max-h-20 flex-wrap gap-1 overflow-y-auto">

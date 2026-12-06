@@ -4,15 +4,25 @@ import {
   ARENA_COLS,
   ARENA_ROWS,
   BASIC_ATTACK_RANGE,
+  DEFAULT_SKILL_RANGE_BY_TYPE,
   MOVE_PER_TURN,
   areaCells,
   canMoveParticipant,
   cellsWithin,
   clampArenaPos,
+  isAuthorizedCombatMove,
   manhattan,
   movementCost,
+  resolveArenaSelfId,
+  resolveCharacterIdByName,
   skillRangeInfo,
 } from "./combat-arena.ts";
+
+const CHARACTERS = {
+  ayles: { name: "Ayles" },
+  carrara: { name: "Carrara" },
+  theo: { name: "Theo mnesia" },
+} as Record<string, { name: string }>;
 
 describe("arena 16x12", () => {
   it("tem 16 colunas e 12 linhas", () => {
@@ -52,11 +62,44 @@ describe("alcance (range)", () => {
     assert.ok(cells.every((c) => c.x >= 0 && c.y >= 0));
   });
 
-  it("skill sem range usa o padrão 1", () => {
+  it("skill sem range usa o padrão do tipo", () => {
+    // Sem tipo, 1. Com tipo, o padrão da tabela por tipo.
     assert.deepEqual(skillRangeInfo({}), {
       range: 1,
       target: "unico",
       radius: 0,
+    });
+    assert.equal(skillRangeInfo({ type: "ataque" }).range, 1);
+    assert.equal(skillRangeInfo({ type: "ataque-magico" }).range, 6);
+    assert.equal(skillRangeInfo({ type: "debuff" }).range, 6);
+    assert.equal(skillRangeInfo({ type: "heal" }).range, 3);
+    assert.equal(skillRangeInfo({ type: "buff" }).range, 3);
+  });
+
+  it("range salvo vence o padrão do tipo (Hilak)", () => {
+    // Quebra das Chamas (debuff, range 12) e Chamas Críticas
+    // (ataque-magico, range 6) usam o próprio range, não o padrão.
+    assert.equal(
+      skillRangeInfo({ type: "debuff", target: "area", range: 12 }).range,
+      12,
+    );
+    assert.equal(
+      skillRangeInfo({ type: "ataque-magico", target: "area", range: 6 }).range,
+      6,
+    );
+    assert.equal(
+      skillRangeInfo({ type: "heal", target: "area", range: 12 }).range,
+      12,
+    );
+  });
+
+  it("tabela de padrões por tipo é a documentada", () => {
+    assert.deepEqual(DEFAULT_SKILL_RANGE_BY_TYPE, {
+      ataque: 1,
+      "ataque-magico": 6,
+      debuff: 6,
+      heal: 3,
+      buff: 3,
     });
   });
 
@@ -107,6 +150,77 @@ describe("quem move o quê", () => {
   it("sem selfId o jogador não move ninguém", () => {
     assert.equal(canMoveParticipant("jogador", null, "eu"), false);
     assert.equal(canMoveParticipant(null, "eu", "eu"), false);
+  });
+});
+
+describe("vínculo por nome", () => {
+  it("casa nome sem maiúscula, acento ou espaços nas pontas", () => {
+    assert.equal(resolveCharacterIdByName(CHARACTERS, "Ayles"), "ayles");
+    assert.equal(resolveCharacterIdByName(CHARACTERS, "ayles"), "ayles");
+    assert.equal(resolveCharacterIdByName(CHARACTERS, "Áyles"), "ayles");
+    assert.equal(resolveCharacterIdByName(CHARACTERS, "  Ayles  "), "ayles");
+    assert.equal(resolveCharacterIdByName(CHARACTERS, "Theo mnesia"), "theo");
+    assert.equal(resolveCharacterIdByName(CHARACTERS, "theo mnesia"), "theo");
+  });
+
+  it("nome que não existe não resolve para ninguém", () => {
+    assert.equal(resolveCharacterIdByName(CHARACTERS, "Hilak"), null);
+    assert.equal(resolveCharacterIdByName(CHARACTERS, ""), null);
+    assert.equal(resolveCharacterIdByName(CHARACTERS, "   "), null);
+  });
+
+  it("jogador sem nome declarado usa o próprio personagem (selfId)", () => {
+    assert.equal(
+      resolveArenaSelfId("jogador", null, CHARACTERS, "carrara"),
+      "carrara",
+    );
+  });
+
+  it("nome declarado vence o selfId", () => {
+    assert.equal(
+      resolveArenaSelfId("jogador", "Ayles", CHARACTERS, "carrara"),
+      "ayles",
+    );
+  });
+
+  it("nome declarado que não existe não move ninguém", () => {
+    assert.equal(
+      resolveArenaSelfId("jogador", "Hilak", CHARACTERS, "carrara"),
+      null,
+    );
+  });
+
+  it("sem personagem próprio e sem nome declarado, não move ninguém", () => {
+    assert.equal(resolveArenaSelfId("jogador", null, CHARACTERS, null), null);
+  });
+
+  it("mestre não precisa de vínculo por nome", () => {
+    assert.equal(
+      resolveArenaSelfId("mestre", "Ayles", CHARACTERS, "carrara"),
+      null,
+    );
+  });
+});
+
+describe("autoridade do combat-move (mestre)", () => {
+  it("aceita quando o nome declarado é o do personagem movido", () => {
+    assert.equal(isAuthorizedCombatMove(CHARACTERS, "Ayles", "ayles"), true);
+    assert.equal(isAuthorizedCombatMove(CHARACTERS, "ayles", "ayles"), true);
+    assert.equal(isAuthorizedCombatMove(CHARACTERS, "Áyles", "ayles"), true);
+  });
+
+  it("recusa quando o nome é de outro personagem", () => {
+    assert.equal(isAuthorizedCombatMove(CHARACTERS, "Ayles", "carrara"), false);
+    assert.equal(
+      isAuthorizedCombatMove(CHARACTERS, "Carrara", "ayles"),
+      false,
+    );
+  });
+
+  it("recusa sem nome ou com nome inexistente", () => {
+    assert.equal(isAuthorizedCombatMove(CHARACTERS, "", "ayles"), false);
+    assert.equal(isAuthorizedCombatMove(CHARACTERS, null, "ayles"), false);
+    assert.equal(isAuthorizedCombatMove(CHARACTERS, "Hilak", "ayles"), false);
   });
 });
 

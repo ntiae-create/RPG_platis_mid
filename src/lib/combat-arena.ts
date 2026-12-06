@@ -10,23 +10,44 @@
  * - Distância medida em casas (Manhattan), igual ao "aliado próximo"
  *   que já existe no jogo (isAllyNearby, Manhattan <= 4).
  *
- * Quem move o quê:
+ * Quem move o quê — vínculo por NOME (igual aos kits e às árvores):
+ * - Cada jogador controla o próprio personagem de acordo com o nome,
+ *   com a mesma normalização dos kits (`normalizeCharName`: ignora
+ *   maiúscula, acento e espaços nas pontas — "Ayles", "ayles" e "Áyles"
+ *   são o mesmo personagem). O jogador declara quem ele é no seletor
+ *   "Sou o..." da arena e o vínculo fica salvo na sessão
+ *   (store.arenaIdentityName, persistido); sem declaração, usa-se o
+ *   nome do personagem do próprio jogador (selfId).
  * - O mestre move qualquer participante (jogador, NPC, inimigo).
- * - O jogador move SÓ o próprio personagem (store.selfId).
  * - A checagem vive no store (moveCombatParticipant) e o movimento do
  *   jogador chega ao mestre por P2P ("combat-move", ver mesa.tsx) —
  *   sem isso o movimento local do jogador seria sobrescrito pelo
- *   snapshot de combate do mestre.
+ *   snapshot de combate do mestre. A mensagem carrega o nome declarado
+ *   (`playerName`) e o mestre só aceita se o nome resolver para o
+ *   personagem movido (isAuthorizedCombatMove) — no cliente do mestre
+ *   o papel sozinho liberaria qualquer um, então a autoridade é o nome.
  *
  * Área de acerto (só visualização — não bloqueia a rolagem, o mestre
  * arbitra):
- * - Alcance (`range`, padrão 1): casas a até `range` do atacante.
+ * - Ataque básico: alcance 1 (corpo a corpo). Armas não têm alcance
+ *   no repo, então não há outro valor para usar.
+ * - Skills usam o próprio `range` delas — o alcance varia por skill
+ *   (ex.: no kit do Hilak, Quebra das Chamas e Cura infernal têm
+ *   range 12 e Chamas Críticas, ataque-mágico, range 6).
+ * - Skill sem `range` salvo usa um padrão por tipo
+ *   (DEFAULT_SKILL_RANGE_BY_TYPE): ataque-mágico e debuff miram longe
+ *   (6), buff e cura miram aliado próximo (3), ataque é corpo a corpo
+ *   (1). Os padrões só valem quando não há range salvo — nunca
+ *   contradizem os ranges dos kits.
  * - Alvo único: só a casa do alvo.
  * - Área (`target: "area"`): casas a até `areaSquares` (padrão 1) da
  *   casa do alvo. Skills de kit não têm `areaSquares`, então usam 1.
- * - Ataque básico: alcance 1 (corpo a corpo). Armas não têm alcance
- *   no repo, então não há outro valor para usar.
  */
+
+import type { SkillType } from "../data/types.ts";
+// Import relativo com extensão .ts (não "@/...") para o `node --test`
+// do repo resolver sem alias — é a mesma função dos kits, sem duplicar.
+import { normalizeCharName } from "../data/character-kits/types.ts";
 
 export const ARENA_COLS = 16;
 export const ARENA_ROWS = 12;
@@ -98,30 +119,103 @@ export type SkillRangeInfo = {
 };
 
 /**
- * Extrai alcance/área de uma skill (regular ou de kit). Sem `range`,
- * usa o padrão 1. Área sem `areaSquares` usa raio 1.
+ * Alcance padrão quando a skill não tem `range` salvo. Ataque-mágico e
+ * debuff miram longe; buff e cura miram aliado próximo; ataque é corpo
+ * a corpo, igual ao ataque básico. Só vale sem range salvo — os kits
+ * sempre trazem o próprio range (ex.: Hilak, debuff 12 / heal 12 /
+ * ataque-mágico 6 e 12).
+ */
+export const DEFAULT_SKILL_RANGE_BY_TYPE: Record<SkillType, number> = {
+  ataque: 1,
+  "ataque-magico": 6,
+  debuff: 6,
+  heal: 3,
+  buff: 3,
+};
+
+/**
+ * Extrai alcance/área de uma skill (regular ou de kit). Com `range`
+ * salvo, usa ele; sem ele, usa o padrão do tipo da skill (sem tipo,
+ * 1). Área sem `areaSquares` usa raio 1.
  */
 export function skillRangeInfo(skill: {
   range?: number;
+  type?: SkillType | string;
   target?: string;
   areaSquares?: number;
 }): SkillRangeInfo {
-  const range = Math.max(0, skill.range ?? BASIC_ATTACK_RANGE);
+  const hasRange = typeof skill.range === "number" && skill.range > 0;
+  const range = hasRange
+    ? skill.range!
+    : (DEFAULT_SKILL_RANGE_BY_TYPE[skill.type as SkillType] ?? BASIC_ATTACK_RANGE);
   const target = skill.target === "area" ? ("area" as const) : ("unico" as const);
   const radius = target === "area" ? Math.max(1, skill.areaSquares ?? 1) : 0;
   return { range, target, radius };
 }
 
+/**
+ * Resolve um nome de personagem para o id dele, com a mesma
+ * normalização dos kits/árvores (normalizeCharName: sem maiúscula,
+ * sem acento, sem espaços nas pontas). Nome que não casa com ninguém
+ * resolve para null — não move ninguém.
+ */
+export function resolveCharacterIdByName(
+  characters: Record<string, { name: string }>,
+  name: string,
+): string | null {
+  const wanted = normalizeCharName(name);
+  if (!wanted) return null;
+  for (const [id, ch] of Object.entries(characters)) {
+    if (normalizeCharName(ch.name) === wanted) return id;
+  }
+  return null;
+}
+
+/**
+ * O id do personagem que o jogador controla na arena, pelo vínculo por
+ * nome. Sem nome declarado, usa o nome do personagem do próprio
+ * jogador (selfId) — é o padrão do seletor "Sou o...". O mestre não
+ * precisa de vínculo (move todo mundo) e retorna null.
+ */
+export function resolveArenaSelfId(
+  role: ArenaRole | null,
+  declaredName: string | null,
+  characters: Record<string, { name: string }>,
+  selfId: string | null,
+): string | null {
+  if (role !== "jogador") return null;
+  const name =
+    declaredName ?? (selfId ? characters[selfId]?.name ?? null : null);
+  if (!name) return null;
+  return resolveCharacterIdByName(characters, name);
+}
+
+/**
+ * Autoridade do mestre sobre um "combat-move" vindo de um jogador: só
+ * aceita se o nome declarado por quem enviou resolver para o personagem
+ * que está sendo movido. Sem nome, ou com nome de outro personagem, o
+ * movimento é recusado (o snapshot do mestre devolve a posição certa).
+ */
+export function isAuthorizedCombatMove(
+  characters: Record<string, { name: string }>,
+  playerName: string | null | undefined,
+  characterId: string,
+): boolean {
+  if (!playerName) return false;
+  const senderId = resolveCharacterIdByName(characters, playerName);
+  return senderId !== null && senderId === characterId;
+}
+
 /** Quem pode mover este participante na arena. */
 export function canMoveParticipant(
   role: ArenaRole | null,
-  selfId: string | null,
+  ownId: string | null,
   participantId: string,
 ): boolean {
   if (role === "mestre") return true;
   // Sem papel definido não se move nada (a mesa exige escolher o papel).
   if (role !== "jogador") return false;
-  return selfId !== null && selfId === participantId;
+  return ownId !== null && ownId === participantId;
 }
 
 /** Custo em casas para ir de `from` até `to` (Manhattan). */

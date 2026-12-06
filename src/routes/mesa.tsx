@@ -13,6 +13,7 @@ import { PersistGate } from "@/components/persist-gate";
 import { SkillPanel } from "@/components/skills/skill-panel";
 import { WorldPanel } from "@/components/world/world-panel";
 import { usePlatis } from "@/lib/store";
+import { isAuthorizedCombatMove } from "@/lib/combat-arena";
 import type { Character } from "@/data/types";
 import { P2PRoom } from "@/lib/multiplayer";
 import type { SkillP2PMessage, CombatMoveP2PMessage } from "@/lib/multiplayer/skill-events";
@@ -231,8 +232,11 @@ function Mesa() {
           }
 
         // Movimento na arena vindo de um jogador: só o mestre aplica,
-        // com autoridade (dono + limite de 5 casas, ver store.ts). O
-        // snapshot de combate do mestre devolve o resultado a todos.
+        // com autoridade (dono por NOME + limite de 5 casas, ver
+        // store.ts). O snapshot de combate do mestre devolve o
+        // resultado a todos. O nome declarado resolve para o id do
+        // personagem — sem ele (ou com nome de outro), o movimento é
+        // recusado.
         if (
           channel === "reliable" &&
           typeof data === "object" &&
@@ -246,6 +250,11 @@ function Mesa() {
           if (
             typeof message.characterId === "string" &&
             state.characters[message.characterId] &&
+            isAuthorizedCombatMove(
+              state.characters,
+              message.playerName,
+              message.characterId,
+            ) &&
             typeof message.x === "number" &&
             typeof message.y === "number"
           ) {
