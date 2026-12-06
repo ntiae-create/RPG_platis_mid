@@ -11,6 +11,13 @@
  * com muralha, avenidas, praça, bairros e ruas com nome — e fora das
  * cidades aparece o terreno do bioma do continente.
  *
+ * Desenho das ruas (v2): as vias têm hierarquia e são curvas — avenida
+ * larga com calçada e linha central tracejada, rua média com calçada
+ * fina, viela estreita sem linha central. O chão da cidade cobre o grid
+ * de ruas a cada 5 células dentro do raio urbano (o grid só aparece
+ * fora, bem suave, como fundo). Os prédios ficam ao longo das ruas,
+ * voltados para elas, com telhado, cumeeira e porta para a via.
+ *
  * O Globo 3D (`world-globe.tsx`) não foi tocado e continua usando
  * Three.js.
  */
@@ -77,6 +84,56 @@ function labelStyle(fontSize: number): CSSProperties {
     pointerEvents: "none",
     userSelect: "none",
   };
+}
+
+/**
+ * Converte uma polilinha em caminho suave (Catmull-Rom -> Bézier).
+ * É o que faz a rua parecer curva de verdade, não uma sequência de
+ * retas. `closed` fecha o caminho (anel).
+ */
+function smoothPath(
+  points: Array<{ x: number; y: number }>,
+  closed = false,
+): string {
+  if (points.length < 2) return "";
+  const f = (n: number) => n.toFixed(2);
+  if (points.length === 2) {
+    const a = points[0] as { x: number; y: number };
+    const b = points[1] as { x: number; y: number };
+    return `M ${f(a.x)} ${f(a.y)} L ${f(b.x)} ${f(b.y)}`;
+  }
+  if (closed) {
+    const n = points.length;
+    let d = `M ${f(points[0]?.x ?? 0)} ${f(points[0]?.y ?? 0)}`;
+    for (let i = 0; i < n; i++) {
+      const p0 = points[(i - 1 + n) % n] as { x: number; y: number };
+      const p1 = points[i] as { x: number; y: number };
+      const p2 = points[(i + 1) % n] as { x: number; y: number };
+      const p3 = points[(i + 2) % n] as { x: number; y: number };
+      const c1x = p1.x + (p2.x - p0.x) / 6;
+      const c1y = p1.y + (p2.y - p0.y) / 6;
+      const c2x = p2.x - (p3.x - p1.x) / 6;
+      const c2y = p2.y - (p3.y - p1.y) / 6;
+      d += ` C ${f(c1x)} ${f(c1y)}, ${f(c2x)} ${f(c2y)}, ${f(p2.x)} ${f(p2.y)}`;
+    }
+    return d + " Z";
+  }
+  let d = `M ${f(points[0]?.x ?? 0)} ${f(points[0]?.y ?? 0)}`;
+  for (let i = 0; i < points.length - 1; i++) {
+    const p0 = points[Math.max(0, i - 1)] as { x: number; y: number };
+    const p1 = points[i] as { x: number; y: number };
+    const p2 = points[i + 1] as { x: number; y: number };
+    const p3 = points[Math.min(points.length - 1, i + 2)] as {
+      x: number;
+      y: number;
+    };
+    const c1x = p1.x + (p2.x - p0.x) / 6;
+    const c1y = p1.y + (p2.y - p0.y) / 6;
+    const c2x = p2.x - (p3.x - p1.x) / 6;
+    const c2y = p2.y - (p3.y - p1.y) / 6;
+    d += ` C ${f(c1x)} ${f(c1y)}, ${f(c2x)} ${f(c2y)}, ${f(p2.x)} ${f(p2.y)}`;
+  }
+  return d;
 }
 
 export function ExplorationMap() {
@@ -290,7 +347,7 @@ export function ExplorationMap() {
           );
         })}
 
-        {/* Ruas do grid global */}
+        {/* Ruas do grid global — só fundo, bem suave (o chão da cidade cobre elas dentro do raio urbano) */}
         {streets.map((s, i) => (
           <line
             key={`s${i}`}
@@ -298,9 +355,9 @@ export function ExplorationMap() {
             y1={s.y0}
             x2={s.x1}
             y2={s.y1}
-            stroke="#555047"
-            strokeWidth={0.9}
-            opacity={0.55}
+            stroke="#4a4438"
+            strokeWidth={0.45}
+            opacity={0.3}
           />
         ))}
 
@@ -509,6 +566,7 @@ function CityLayer({
   onSelect: () => void;
 }) {
   const { cx, cy } = layout;
+  const plaza = layout.plaza;
   const wallGap = 1.4; // metade da abertura do portão, em células
   const gapAngle = layout.walls
     ? Math.asin(Math.min(1, wallGap / layout.walls.r))
@@ -538,6 +596,29 @@ function CityLayer({
         <title>{`${layout.name} — clique para ver a ficha`}</title>
       </rect>
 
+      {/* Chão da cidade — cobre o grid global dentro do raio urbano */}
+      {layout.kind === "outpost" && layout.palisade ? (
+        <rect
+          x={layout.palisade.x0 - 0.6}
+          y={layout.palisade.y0 - 0.6}
+          width={layout.palisade.x1 - layout.palisade.x0 + 1.2}
+          height={layout.palisade.y1 - layout.palisade.y0 + 1.2}
+          rx={0.8}
+          fill="#2b2721"
+          opacity={0.95}
+          pointerEvents="none"
+        />
+      ) : (
+        <circle
+          cx={cx}
+          cy={cy}
+          r={layout.radius}
+          fill="#2b2721"
+          opacity={0.95}
+          pointerEvents="none"
+        />
+      )}
+
       {/* Bairros */}
       {layout.districts.map((d) => (
         <g key={d.name} pointerEvents="none">
@@ -558,66 +639,136 @@ function CityLayer({
         </g>
       ))}
 
-      {/* Ruas em anel (capital) */}
+      {/* Rótulo da rua em anel (capital) — o anel em si é desenhado como rua fechada abaixo */}
       {layout.rings.map((ring) => (
         <g key={ring.name} pointerEvents="none">
-          <circle
-            cx={cx}
-            cy={cy}
-            r={ring.r}
-            fill="none"
-            stroke="#6b5f45"
-            strokeWidth={0.9}
-            opacity={0.7}
-          />
           <text x={cx} y={cy - ring.r - 0.4} style={labelStyle(0.8)}>
             {ring.name}
           </text>
         </g>
       ))}
 
-      {/* Avenidas e ruas da cidade */}
-      {layout.streets.map((s) => (
-        <g key={s.id} pointerEvents="none">
-          <polyline
-            points={s.points.map((p) => `${p.x},${p.y}`).join(" ")}
-            fill="none"
-            stroke={s.major ? "#6b5f45" : "#4c4636"}
-            strokeWidth={s.width}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            opacity={0.85}
-          />
-          {s.name && s.points.length >= 2 && (
-            <text
-              x={(s.points[0]?.x ?? cx) + ((s.points[s.points.length - 1]?.x ?? cx) - (s.points[0]?.x ?? cx)) / 2}
-              y={(s.points[0]?.y ?? cy) + ((s.points[s.points.length - 1]?.y ?? cy) - (s.points[0]?.y ?? cy)) / 2 - 0.7}
-              style={labelStyle(0.75)}
-            >
-              {s.name}
-            </text>
-          )}
+      {/* Ruas com hierarquia: avenida (calçada + linha central), rua (calçada fina), viela (estreita) */}
+      {layout.streets.map((s) => {
+        const d = smoothPath(s.points, s.closed);
+        if (!d) return null;
+        if (s.kind === "avenue") {
+          return (
+            <g key={s.id} pointerEvents="none">
+              {/* Calçada */}
+              <path d={d} fill="none" stroke="#7d6f4d" strokeWidth={s.width + 0.5} strokeLinecap="round" opacity={0.9} />
+              {/* Leito da avenida */}
+              <path d={d} fill="none" stroke="#6b5f45" strokeWidth={s.width} strokeLinecap="round" opacity={0.95} />
+              {/* Linha central tracejada */}
+              <path d={d} fill="none" stroke="#d8cba0" strokeWidth={0.12} strokeDasharray="0.45 0.45" strokeLinecap="round" opacity={0.8} />
+              {s.name && s.points.length >= 2 && (
+                <text
+                  x={(s.points[0]?.x ?? cx) + ((s.points[s.points.length - 1]?.x ?? cx) - (s.points[0]?.x ?? cx)) / 2}
+                  y={(s.points[0]?.y ?? cy) + ((s.points[s.points.length - 1]?.y ?? cy) - (s.points[0]?.y ?? cy)) / 2 - 0.7}
+                  style={labelStyle(0.75)}
+                >
+                  {s.name}
+                </text>
+              )}
+            </g>
+          );
+        }
+        if (s.kind === "street") {
+          return (
+            <g key={s.id} pointerEvents="none">
+              {/* Calçada fina */}
+              <path d={d} fill="none" stroke="#6a5f47" strokeWidth={s.width + 0.35} strokeLinecap="round" opacity={0.9} />
+              {/* Leito da rua */}
+              <path d={d} fill="none" stroke="#5a5040" strokeWidth={s.width} strokeLinecap="round" opacity={0.95} />
+              {s.name && s.points.length >= 2 && (
+                <text
+                  x={(s.points[0]?.x ?? cx) + ((s.points[s.points.length - 1]?.x ?? cx) - (s.points[0]?.x ?? cx)) / 2}
+                  y={(s.points[0]?.y ?? cy) + ((s.points[s.points.length - 1]?.y ?? cy) - (s.points[0]?.y ?? cy)) / 2 - 0.7}
+                  style={labelStyle(0.75)}
+                >
+                  {s.name}
+                </text>
+              )}
+            </g>
+          );
+        }
+        return (
+          <g key={s.id} pointerEvents="none">
+            {/* Viela: traço estreito, sem linha central */}
+            <path d={d} fill="none" stroke="#4c4636" strokeWidth={s.width} strokeLinecap="round" opacity={0.9} />
+            {s.name && s.points.length >= 2 && (
+              <text
+                x={(s.points[0]?.x ?? cx) + ((s.points[s.points.length - 1]?.x ?? cx) - (s.points[0]?.x ?? cx)) / 2}
+                y={(s.points[0]?.y ?? cy) + ((s.points[s.points.length - 1]?.y ?? cy) - (s.points[0]?.y ?? cy)) / 2 - 0.7}
+                style={labelStyle(0.75)}
+              >
+                {s.name}
+              </text>
+            )}
+          </g>
+        );
+      })}
+
+      {/* Árvores ao longo das avenidas */}
+      {layout.trees.map((t, i) => (
+        <g key={`tree${i}`} pointerEvents="none">
+          <circle cx={t.x} cy={t.y} r={t.r + 0.08} fill="#1d2f1b" opacity={0.9} />
+          <circle cx={t.x} cy={t.y} r={t.r} fill="#2f4a2c" opacity={0.95} />
         </g>
       ))}
 
-      {/* Praça / largo / pátio */}
-      {layout.plaza && (
+      {/* Praça / largo / pátio — espaço aberto pavimentado */}
+      {plaza && (
         <g pointerEvents="none">
           <circle
-            cx={layout.plaza.x}
-            cy={layout.plaza.y}
-            r={layout.plaza.r}
+            cx={plaza.x}
+            cy={plaza.y}
+            r={plaza.r}
             fill="#7a6a45"
             opacity={0.55}
             stroke="#8a7a52"
             strokeWidth={0.15}
           />
+          {/* Pavimento: anel interno + raios */}
+          <circle
+            cx={plaza.x}
+            cy={plaza.y}
+            r={plaza.r * 0.62}
+            fill="none"
+            stroke="#8a7a52"
+            strokeWidth={0.1}
+            opacity={0.8}
+          />
+          {Array.from({ length: 8 }, (_, i) => {
+            const a = (i / 8) * Math.PI * 2;
+            return (
+              <line
+                key={i}
+                x1={plaza.x + Math.cos(a) * plaza.r * 0.62}
+                y1={plaza.y + Math.sin(a) * plaza.r * 0.62}
+                x2={plaza.x + Math.cos(a) * plaza.r * 0.95}
+                y2={plaza.y + Math.sin(a) * plaza.r * 0.95}
+                stroke="#6b5f45"
+                strokeWidth={0.08}
+                opacity={0.7}
+              />
+            );
+          })}
+          {/* Poço/fonte no centro */}
+          <circle
+            cx={plaza.x}
+            cy={plaza.y}
+            r={0.34}
+            fill="#2c4a58"
+            stroke="#7fa3b5"
+            strokeWidth={0.1}
+          />
           <text
-            x={layout.plaza.x}
-            y={layout.plaza.y + layout.plaza.r + 1}
+            x={plaza.x}
+            y={plaza.y + plaza.r + 1}
             style={labelStyle(0.85)}
           >
-            {layout.plaza.name}
+            {plaza.name}
           </text>
         </g>
       )}
@@ -665,19 +816,62 @@ function CityLayer({
         </g>
       )}
 
-      {/* Prédios */}
+      {/* Prédios — ao longo das ruas, voltados para elas (telhado, cumeeira e porta para a via) */}
       {layout.buildings.map((b, i) => (
-        <rect
+        <g
           key={`${b.x}:${b.y}:${i}`}
-          x={b.x - b.w / 2}
-          y={b.y - b.d / 2}
-          width={b.w}
-          height={b.d}
-          fill={ROOF_COLORS[b.roof] ?? "#625448"}
-          stroke="#17150f"
-          strokeWidth={0.08}
+          transform={`translate(${b.x} ${b.y}) rotate(${b.angle})`}
           pointerEvents="none"
-        />
+        >
+          {/* Parede */}
+          <rect
+            x={-b.w / 2}
+            y={-b.d / 2}
+            width={b.w}
+            height={b.d}
+            fill="#3a352c"
+            stroke="#17150f"
+            strokeWidth={0.08}
+          />
+          {/* Telhado */}
+          <rect
+            x={-b.w / 2 + 0.09}
+            y={-b.d / 2 + 0.09}
+            width={b.w - 0.18}
+            height={b.d - 0.18}
+            fill={ROOF_COLORS[b.roof] ?? "#625448"}
+          />
+          {/* Cumeeira */}
+          <line
+            x1={-b.w / 2 + 0.14}
+            y1={0}
+            x2={b.w / 2 - 0.14}
+            y2={0}
+            stroke="#17150f"
+            strokeWidth={0.07}
+            opacity={0.5}
+          />
+          {/* Porta — no lado da rua (local +y) */}
+          <rect
+            x={-0.11}
+            y={b.d / 2 - 0.04}
+            width={0.22}
+            height={0.14}
+            fill="#14110c"
+          />
+          {/* Toldo do mercado */}
+          {b.kind === "market" && (
+            <rect
+              x={-b.w * 0.3}
+              y={b.d / 2 - 0.08}
+              width={b.w * 0.6}
+              height={0.2}
+              fill="#a08552"
+              stroke="#17150f"
+              strokeWidth={0.05}
+            />
+          )}
+        </g>
       ))}
 
       {/* Nome da cidade */}

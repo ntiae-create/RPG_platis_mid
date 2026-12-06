@@ -12,8 +12,10 @@ import {
   globalStreets,
   hubLayouts,
   isGlobalStreetCell,
+  nearestOnStreets,
   terrainFeatures,
 } from "./exploration-city.ts";
+import type { CityLayout, StreetDef } from "./exploration-city.ts";
 import type { WorldCity } from "../data/world.ts";
 
 const STORMHEIM: WorldCity = {
@@ -259,5 +261,185 @@ describe("terreno fora das cidades", () => {
     const agua = getExplorationPalette("Arquipélago", "agua");
     assert.notEqual(fogo.base, agua.base);
     assert.ok(fogo.base.includes("24") || fogo.base.startsWith("#24"));
+  });
+});
+
+describe("ruas redesenhadas (v2)", () => {
+  const capital = generateCityLayout(STORMHEIM);
+  const city = generateCityLayout(VARGARD);
+  const village = generateCityLayout(HRAFNVIK);
+
+  function segAngleDeg(ax: number, ay: number, bx: number, by: number): number {
+    return (Math.atan2(by - ay, bx - ax) * 180) / Math.PI;
+  }
+
+  function angleDiffMod180(a: number, b: number): number {
+    let d = Math.abs(a - b) % 180;
+    if (d > 90) d = 180 - d;
+    return d;
+  }
+
+  function distToSegment(
+    px: number,
+    py: number,
+    ax: number,
+    ay: number,
+    bx: number,
+    by: number,
+  ): { d: number; t: number } {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    let t = len2 === 0 ? 0 : ((px - ax) * dx + (py - ay) * dy) / len2;
+    t = Math.max(0, Math.min(1, t));
+    return { d: Math.hypot(px - (ax + dx * t), py - (ay + dy * t)), t };
+  }
+
+  function eachSegment(
+    streets: StreetDef[],
+    fn: (a: { x: number; y: number }, b: { x: number; y: number }) => void,
+  ): void {
+    for (const s of streets) {
+      const pts = s.points;
+      const count = s.closed ? pts.length : pts.length - 1;
+      for (let i = 0; i < count; i++) {
+        fn(pts[i] as { x: number; y: number }, pts[(i + 1) % pts.length] as {
+          x: number;
+          y: number;
+        });
+      }
+    }
+  }
+
+  it("hierarquia: avenida mais larga que rua, rua mais larga que viela", () => {
+    for (const l of [capital, city]) {
+      const av = l.streets.filter((s) => s.kind === "avenue");
+      const st = l.streets.filter((s) => s.kind === "street");
+      const al = l.streets.filter((s) => s.kind === "alley");
+      assert.ok(av.length >= 2, `${l.name}: sem avenidas`);
+      assert.ok(st.length >= 1, `${l.name}: sem ruas`);
+      assert.ok(al.length >= 1, `${l.name}: sem vielas`);
+      assert.ok(av.every((s) => s.major));
+      assert.ok(al.every((s) => !s.major));
+      assert.ok(
+        Math.min(...av.map((s) => s.width)) >
+          Math.max(...st.map((s) => s.width)),
+      );
+      assert.ok(
+        Math.min(...st.map((s) => s.width)) >
+          Math.max(...al.map((s) => s.width)),
+      );
+    }
+  });
+
+  it("avenidas são curvas, não retas", () => {
+    for (const l of [capital, city]) {
+      for (const s of l.streets.filter((x) => x.kind === "avenue")) {
+        assert.ok(s.points.length >= 3, `${s.name}: sem meios curvos`);
+        const a = s.points[0] as { x: number; y: number };
+        const b = s.points[s.points.length - 1] as { x: number; y: number };
+        const chord = Math.hypot(b.x - a.x, b.y - a.y);
+        for (const m of s.points.slice(1, -1)) {
+          // Distância do meio à reta da corda.
+          const dev =
+            Math.abs(
+              (b.y - a.y) * m.x -
+                (b.x - a.x) * m.y +
+                b.x * a.y -
+                b.y * a.x,
+            ) / chord;
+          assert.ok(
+            dev >= 0.4,
+            `${s.name}: meio quase reto (desvio ${dev.toFixed(2)})`,
+          );
+        }
+      }
+    }
+  });
+
+  it("não é grade perfeita: boa parte dos trechos é diagonal", () => {
+    let total = 0;
+    let axis = 0;
+    eachSegment(capital.streets, (a, b) => {
+      total++;
+      const ang = Math.abs(segAngleDeg(a.x, a.y, b.x, b.y)) % 90;
+      const toAxis = Math.min(ang, 90 - ang);
+      if (toAxis <= 5) axis++;
+    });
+    assert.ok(total > 10);
+    assert.ok(
+      axis / total < 0.5,
+      `${axis}/${total} trechos alinhados aos eixos`,
+    );
+  });
+
+  it("ruas secundárias terminam na praça ou na muralha/borda", () => {
+    const sec = capital.streets.filter((s) => s.id.includes("-sec-"));
+    assert.equal(sec.length, 6);
+    const okCapital = sec.filter((s) => {
+      const end = s.points[s.points.length - 1] as { x: number; y: number };
+      const d = dist(end.x, end.y, capital.cx, capital.cy);
+      return d <= (capital.plaza?.r ?? 0) + 2.0 || d >= 12 - 2.0;
+    });
+    assert.ok(okCapital.length >= 4, `só ${okCapital.length}/6 terminam bem`);
+    const secCity = city.streets.filter((s) => s.id.includes("-sec-"));
+    assert.equal(secCity.length, 5);
+    const okCity = secCity.filter((s) => {
+      const end = s.points[s.points.length - 1] as { x: number; y: number };
+      const d = dist(end.x, end.y, city.cx, city.cy);
+      return d <= (city.plaza?.r ?? 0) + 2.0 || d >= 10 - 2.0;
+    });
+    assert.ok(okCity.length >= 3, `só ${okCity.length}/5 terminam bem`);
+  });
+
+  it("prédios ficam de frente para a rua, com a porta para a via", () => {
+    for (const l of [capital, city, village]) {
+      assert.ok(l.buildings.length > 0, `${l.name}: sem prédios`);
+      for (const b of l.buildings) {
+        let good = false;
+        eachSegment(l.streets, (a, c) => {
+          if (good) return;
+          const q = distToSegment(b.x, b.y, a.x, a.y, c.x, c.y);
+          if (q.d > 2.2) return;
+          if (
+            angleDiffMod180(b.angle, segAngleDeg(a.x, a.y, c.x, c.y)) > 35
+          )
+            return;
+          const px = a.x + (c.x - a.x) * q.t;
+          const py = a.y + (c.y - a.y) * q.t;
+          const dx = px - b.x;
+          const dy = py - b.y;
+          const len = Math.hypot(dx, dy) || 1;
+          const ar = (b.angle * Math.PI) / 180;
+          const doorX = -Math.sin(ar);
+          const doorY = Math.cos(ar);
+          const dot = (dx / len) * doorX + (dy / len) * doorY;
+          if (dot > 0.3) good = true;
+        });
+        assert.ok(
+          good,
+          `prédio em ${b.x},${b.y} de ${l.name} não está de frente para nenhuma rua`,
+        );
+      }
+    }
+  });
+
+  it("árvores ao longo das avenidas da capital", () => {
+    assert.ok(capital.trees.length >= 6, `só ${capital.trees.length} árvores`);
+    const avenues = capital.streets.filter((s) => s.kind === "avenue");
+    for (const t of capital.trees) {
+      const near = nearestOnStreets(t.x, t.y, avenues);
+      assert.ok(near && near.d <= 1.8, `árvore em ${t.x},${t.y} longe da avenida`);
+    }
+  });
+
+  it("anel da capital é fechado e ondulado", () => {
+    const ring = capital.streets.find((s) => s.id.endsWith("-anel"));
+    assert.ok(ring?.closed);
+    assert.ok((ring?.points.length ?? 0) >= 8);
+    const rs = (ring?.points ?? []).map((p) =>
+      dist(p.x, p.y, capital.cx, capital.cy),
+    );
+    assert.ok(Math.max(...rs) - Math.min(...rs) > 0.5, "anel perfeito demais");
   });
 });

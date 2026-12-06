@@ -13,6 +13,18 @@
  * - posto avançado: paliçada com portão, pátio de armas e poucas
  *   construções.
  *
+ * Ruas (redesenho v2 — as ruas do v1 pareciam só linhas largas formando
+ * quadrados): a rede viária dentro da cidade é orgânica e tem hierarquia
+ * — avenidas (largas, com calçada e linha central), ruas (médias, com
+ * calçada fina) e vielas/becos (estreitos, sem linha central). As vias
+ * são polilinhas curvas (nada de grade perfeita): cruzamentos em T, ruas
+ * que terminam na praça ou na muralha, anel ondulado ao redor do centro.
+ * Os prédios são colocados ao longo das ruas, voltados para elas (a porta
+ * aponta para a via), e há árvores ao longo das avenidas. O traçado de
+ * ruas a cada 5 células (`STREET_SPACING`) só aparece fora das cidades,
+ * bem suave, como fundo — dentro da cidade ele é coberto pelo chão da
+ * cidade.
+ *
  * Uma ressalva honesta sobre os dados (`src/data/world.ts`): os 7
  * assentamentos de cada continente ficam todos num mesmo aglomerado de
  * ~12x9 células ao redor de (1000, 1500), o centro do mundo. Não dá
@@ -40,14 +52,20 @@ export interface Point {
   y: number;
 }
 
+/** Hierarquia viária: avenida > rua > viela/beco. */
+export type StreetKind = "avenue" | "street" | "alley";
+
 export interface StreetDef {
   id: string;
   /** Nome da via; null para vielas sem nome. */
   name: string | null;
+  kind: StreetKind;
   points: Point[];
   /** Largura em células. */
   width: number;
   major: boolean;
+  /** Polilinha fechada (anel). */
+  closed?: boolean;
 }
 
 export interface BuildingDef {
@@ -58,6 +76,17 @@ export interface BuildingDef {
   /** Índice da cor do telhado (0..3). */
   roof: 0 | 1 | 2 | 3;
   kind: "house" | "hall" | "tower" | "market" | "stable" | "barracks";
+  /**
+   * Rotação em graus. O eixo comprido do prédio fica paralelo à rua e a
+   * porta fica no lado local +y — ou seja, a porta aponta para a via.
+   */
+  angle: number;
+}
+
+export interface TreeDef {
+  x: number;
+  y: number;
+  r: number;
 }
 
 export interface DistrictDef {
@@ -99,6 +128,8 @@ export interface CityLayout {
   streets: StreetDef[];
   districts: DistrictDef[];
   buildings: BuildingDef[];
+  /** Árvores ao longo das avenidas. */
+  trees: TreeDef[];
 }
 
 /** Raio do traçado de cada tipo, em células. */
@@ -170,6 +201,28 @@ const VILLAGE_LANES = [
   "Trilha do Bosque",
 ];
 
+/** Ruas secundárias da capital (nomes únicos por cidade). */
+const CAPITAL_SECONDARY_STREETS = [
+  "Rua dos Ferreiros",
+  "Rua do Porto",
+  "Travessa das Fontes",
+  "Rua dos Tecelões",
+  "Rua Alta",
+  "Travessa do Mercado",
+  "Rua das Flores",
+  "Beco do Mago",
+];
+
+/** Ruas secundárias da cidade (nomes únicos por cidade). */
+const CITY_SECONDARY_STREETS = [
+  "Rua das Flores",
+  "Travessa do Ferreiro",
+  "Rua do Rio",
+  "Beco da Feira",
+  "Rua dos Oleiros",
+  "Travessa das Casas",
+];
+
 function pickMany<T>(rng: () => number, pool: T[], n: number): T[] {
   const copy = [...pool];
   const out: T[] = [];
@@ -190,6 +243,310 @@ export function isGlobalStreetCell(x: number, y: number): boolean {
   return x % STREET_SPACING === 0 || y % STREET_SPACING === 0;
 }
 
+/* ------------------------------------------------------------------ */
+/* Geometria das ruas                                                  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Polilinha curva entre dois pontos: [from, meio1, meio2, to]. Os meios
+ * desviam perpendicularmente (no mínimo 45% de `bend`, até 100%) — é o
+ * que tira a rua do traçado reto e faz ela parecer uma via, não uma
+ * régua. O desvio mínimo garante que a curva sempre aparece.
+ */
+function curvedPath(
+  rng: () => number,
+  from: Point,
+  to: Point,
+  bend: number,
+): Point[] {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len;
+  const ny = dx / len;
+  const off = () =>
+    (rng() < 0.5 ? -1 : 1) * (0.45 + rng() * 0.55) * bend;
+  const o1 = off();
+  const o2 = off();
+  const round = (p: Point): Point => ({
+    x: Math.round(p.x * 10) / 10,
+    y: Math.round(p.y * 10) / 10,
+  });
+  return [
+    round(from),
+    round({ x: from.x + dx * 0.33 + nx * o1, y: from.y + dy * 0.33 + ny * o1 }),
+    round({ x: from.x + dx * 0.66 + nx * o2, y: from.y + dy * 0.66 + ny * o2 }),
+    round(to),
+  ];
+}
+
+/**
+ * Trava um ponto no anel [rMin..rMax] ao redor do centro (escala radial).
+ * Garante que a rua termina na praça ou na muralha/borda, nunca no meio
+ * do nada nem atravessando a praça.
+ */
+function clampRadial(
+  p: Point,
+  cx: number,
+  cy: number,
+  rMin: number,
+  rMax: number,
+): Point {
+  const d = dist(p.x, p.y, cx, cy);
+  if (d < 0.01) return { x: cx + rMin, y: cy };
+  if (d < rMin || d > rMax) {
+    const r = Math.max(rMin, Math.min(rMax, d));
+    return {
+      x: Math.round((cx + ((p.x - cx) / d) * r) * 10) / 10,
+      y: Math.round((cy + ((p.y - cy) / d) * r) * 10) / 10,
+    };
+  }
+  return p;
+}
+
+/**
+ * Ponta de uma rua secundária: sai do `start` em diagonal (meio radial,
+ * meio tangente — nunca em cima da avenida de onde saiu) até a praça
+ * (`outward=false`) ou até a muralha/borda (`outward=true`).
+ */
+function diagonalEnd(
+  rng: () => number,
+  start: Point,
+  cx: number,
+  cy: number,
+  outward: boolean,
+  rMin: number,
+  rMax: number,
+): Point {
+  const dx = start.x - cx;
+  const dy = start.y - cy;
+  const d = Math.hypot(dx, dy) || 1;
+  const rx = dx / d;
+  const ry = dy / d;
+  const tx = -ry;
+  const ty = rx;
+  const s = outward ? 0.7 : -0.7;
+  const t = (rng() < 0.5 ? -1 : 1) * 0.7;
+  const norm = Math.hypot(s, t);
+  const ux = (rx * s + tx * t) / norm;
+  const uy = (ry * s + ty * t) / norm;
+  const radialRate = Math.abs(ux * rx + uy * ry);
+  const target = outward ? rMax : rMin;
+  const len = Math.max(1.5, Math.abs(target - d) / Math.max(0.3, radialRate));
+  const rawEnd = { x: start.x + ux * len, y: start.y + uy * len };
+  return clampRadial(rawEnd, cx, cy, rMin, rMax);
+}
+
+/** Pontos de um anel ondulado (raio com jitter) ao redor do centro. */
+function ringPoints(
+  cx: number,
+  cy: number,
+  r: number,
+  rng: () => number,
+  n = 12,
+): Point[] {
+  const pts: Point[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    const rr = r + (rng() - 0.5) * 1.2;
+    pts.push({
+      x: Math.round((cx + rr * Math.cos(a)) * 10) / 10,
+      y: Math.round((cy + rr * Math.sin(a)) * 10) / 10,
+    });
+  }
+  return pts;
+}
+
+/** Distância de um ponto a um segmento + parâmetro t (0..1) no segmento. */
+function distToSegment(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+): { d: number; t: number } {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  let t = len2 === 0 ? 0 : ((px - ax) * dx + (py - ay) * dy) / len2;
+  t = Math.max(0, Math.min(1, t));
+  const qx = ax + dx * t;
+  const qy = ay + dy * t;
+  return { d: Math.hypot(px - qx, py - qy), t };
+}
+
+/** Menor distância de um ponto a uma polilinha (e o ângulo do segmento). */
+export function nearestOnStreets(
+  x: number,
+  y: number,
+  streets: StreetDef[],
+): { street: StreetDef; d: number; angleDeg: number; px: number; py: number } | null {
+  let best: {
+    street: StreetDef;
+    d: number;
+    angleDeg: number;
+    px: number;
+    py: number;
+  } | null = null;
+  for (const st of streets) {
+    const pts = st.points;
+    const count = st.closed ? pts.length : pts.length - 1;
+    for (let i = 0; i < count; i++) {
+      const a = pts[i] as Point;
+      const b = pts[(i + 1) % pts.length] as Point;
+      const q = distToSegment(x, y, a.x, a.y, b.x, b.y);
+      if (!best || q.d < best.d) {
+        const angleDeg = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
+        const px = a.x + (b.x - a.x) * q.t;
+        const py = a.y + (b.y - a.y) * q.t;
+        best = { street: st, d: q.d, angleDeg, px, py };
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * Coloca prédios ao longo das ruas, dos dois lados, voltados para a via.
+ * A porta de cada prédio aponta para a rua (ângulo = direção da rua,
+ * +180° quando o prédio está do outro lado). Nada é colocado em cima de
+ * praça, muralha, portão ou outra rua.
+ */
+function placeBuildingsAlongStreets(
+  rng: () => number,
+  opts: {
+    cx: number;
+    cy: number;
+    radius: number;
+    plaza: { x: number; y: number; r: number } | null;
+    wallR: number | null;
+    gates: GateDef[];
+    streets: StreetDef[];
+    kindFor: (
+      x: number,
+      y: number,
+      nearPlaza: boolean,
+      rng: () => number,
+    ) => BuildingDef["kind"];
+    skipChance?: number;
+  },
+): BuildingDef[] {
+  const out: BuildingDef[] = [];
+  const placed: Point[] = [];
+  for (const st of opts.streets) {
+    const pts = st.points;
+    const segCount = st.closed ? pts.length : pts.length - 1;
+    for (let i = 0; i < segCount; i++) {
+      const a = pts[i] as Point;
+      const b = pts[(i + 1) % pts.length] as Point;
+      const segLen = dist(a.x, a.y, b.x, b.y);
+      if (segLen < 0.5) continue;
+      const theta = Math.atan2(b.y - a.y, b.x - a.x);
+      const nx = -Math.sin(theta);
+      const ny = Math.cos(theta);
+      const step = 1.7 + rng() * 0.4;
+      for (let d = 0.9; d < segLen - 0.9; d += step) {
+        const px = a.x + Math.cos(theta) * d;
+        const py = a.y + Math.sin(theta) * d;
+        for (const side of [1, -1] as const) {
+          if (rng() < (opts.skipChance ?? 0.22)) continue;
+          const off = st.width / 2 + 0.75 + rng() * 0.35;
+          const bx = px + nx * off * side;
+          const by = py + ny * off * side;
+          if (dist(bx, by, opts.cx, opts.cy) > opts.radius - 0.4) continue;
+          if (
+            opts.plaza &&
+            dist(bx, by, opts.plaza.x, opts.plaza.y) < opts.plaza.r + 0.9
+          )
+            continue;
+          if (opts.wallR !== null) {
+            if (dist(bx, by, opts.cx, opts.cy) > opts.wallR - 1.0) continue;
+          }
+          if (opts.gates.some((g) => dist(bx, by, g.x, g.y) < 1.8)) continue;
+          if (placed.some((p) => dist(bx, by, p.x, p.y) < 1.25)) continue;
+          // Não pode cair em cima de outra rua.
+          let onOther = false;
+          for (const s2 of opts.streets) {
+            if (s2.id === st.id) continue;
+            const c2 = s2.closed ? s2.points.length : s2.points.length - 1;
+            for (let j = 0; j < c2; j++) {
+              const p = s2.points[j] as Point;
+              const q = s2.points[(j + 1) % s2.points.length] as Point;
+              if (
+                distToSegment(bx, by, p.x, p.y, q.x, q.y).d <
+                s2.width / 2 + 0.55
+              ) {
+                onOther = true;
+                break;
+              }
+            }
+            if (onOther) break;
+          }
+          if (onOther) continue;
+          const nearPlaza = opts.plaza
+            ? dist(bx, by, opts.plaza.x, opts.plaza.y) < 5.5
+            : false;
+          // Porta no lado local +y: ângulo = direção da rua (+180° do outro lado).
+          const angleDeg =
+            (theta * 180) / Math.PI + (side === 1 ? 180 : 0);
+          out.push({
+            x: Math.round(bx * 10) / 10,
+            y: Math.round(by * 10) / 10,
+            w: 0.7 + rng() * 0.5,
+            d: 0.6 + rng() * 0.5,
+            roof: Math.floor(rng() * 4) as 0 | 1 | 2 | 3,
+            kind: opts.kindFor(bx, by, nearPlaza, rng),
+            angle: Math.round(angleDeg * 10) / 10,
+          });
+          placed.push({ x: bx, y: by });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/** Árvores ao longo das avenidas, alternando os lados. */
+function treesAlongAvenues(
+  rng: () => number,
+  streets: StreetDef[],
+  plaza: { x: number; y: number; r: number } | null,
+): TreeDef[] {
+  const out: TreeDef[] = [];
+  for (const st of streets) {
+    if (st.kind !== "avenue") continue;
+    const pts = st.points;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i] as Point;
+      const b = pts[i + 1] as Point;
+      const segLen = dist(a.x, a.y, b.x, b.y);
+      if (segLen < 1) continue;
+      const theta = Math.atan2(b.y - a.y, b.x - a.x);
+      const nx = -Math.sin(theta);
+      const ny = Math.cos(theta);
+      let side = rng() < 0.5 ? 1 : -1;
+      for (let d = 1.4; d < segLen - 1; d += 2.6) {
+        side = -side as 1 | -1;
+        const off = st.width / 2 + 0.55 + rng() * 0.3;
+        const tx = a.x + Math.cos(theta) * d + nx * off * side;
+        const ty = a.y + Math.sin(theta) * d + ny * off * side;
+        if (plaza && dist(tx, ty, plaza.x, plaza.y) < plaza.r + 0.8) continue;
+        out.push({
+          x: Math.round(tx * 10) / 10,
+          y: Math.round(ty * 10) / 10,
+          r: 0.28 + rng() * 0.12,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+/* ------------------------------------------------------------------ */
+/* Construtores por tipo                                              */
+/* ------------------------------------------------------------------ */
+
 function buildCapital(city: WorldCity, rng: () => number): CityLayout {
   const { x: cx, y: cy } = city;
   const radius = cityRadius("capital");
@@ -200,6 +557,7 @@ function buildCapital(city: WorldCity, rng: () => number): CityLayout {
     { x: cx + wallR, y: cy, label: "Portão Leste" },
     { x: cx - wallR, y: cy, label: "Portão Oeste" },
   ];
+  const plaza = { x: cx, y: cy, r: 2.2, name: "Praça Central" };
   const districtNames = pickMany(rng, CAPITAL_DISTRICTS, 4);
   const districts: DistrictDef[] = [
     { name: districtNames[0] as string, x: cx - 6, y: cy - 6, rx: 5, ry: 5 },
@@ -207,55 +565,102 @@ function buildCapital(city: WorldCity, rng: () => number): CityLayout {
     { name: districtNames[2] as string, x: cx - 6, y: cy + 6, rx: 5, ry: 5 },
     { name: districtNames[3] as string, x: cx + 6, y: cy + 6, rx: 5, ry: 5 },
   ];
+  // Avenidas curvas de portão a portão, passando pela praça.
   const streets: StreetDef[] = [
     {
       id: `${city.id}-av-real`,
       name: "Avenida Real",
-      points: [
+      kind: "avenue",
+      points: curvedPath(
+        rng,
         { x: cx, y: cy - wallR },
         { x: cx, y: cy + wallR },
-      ],
+        1.2,
+      ),
       width: 1.6,
       major: true,
     },
     {
       id: `${city.id}-av-mercado`,
       name: "Avenida do Mercado",
-      points: [
+      kind: "avenue",
+      points: curvedPath(
+        rng,
         { x: cx - wallR, y: cy },
         { x: cx + wallR, y: cy },
-      ],
+        1.2,
+      ),
       width: 1.6,
       major: true,
     },
+    {
+      id: `${city.id}-anel`,
+      name: "Rua da Muralha",
+      kind: "street",
+      points: ringPoints(cx, cy, 8, rng),
+      width: 1.0,
+      major: false,
+      closed: true,
+    },
   ];
-  const buildings: BuildingDef[] = [];
-  for (let gy = cy - 11; gy <= cy + 11; gy++) {
-    for (let gx = cx - 11; gx <= cx + 11; gx++) {
-      if (dist(gx, gy, cx, cy) > 11) continue;
-      // Não constrói em cima de rua, avenida, praça ou muralha.
-      if (isGlobalStreetCell(gx, gy)) continue;
-      if (Math.abs(gx - cx) < 1.2 || Math.abs(gy - cy) < 1.2) continue;
-      if (dist(gx, gy, cx, cy) < 3.4) continue;
-      if (Math.abs(dist(gx, gy, cx, cy) - 8) < 0.9) continue;
-      if (rng() < 0.48) continue;
-      const nearPlaza = dist(gx, gy, cx, cy) < 5.5;
-      buildings.push({
-        x: gx,
-        y: gy,
-        w: 0.6 + rng() * 0.7,
-        d: 0.6 + rng() * 0.7,
-        roof: Math.floor(rng() * 4) as 0 | 1 | 2 | 3,
-        kind: nearPlaza
-          ? rng() < 0.5
-            ? "hall"
-            : "market"
-          : rng() < 0.06
-            ? "tower"
-            : "house",
-      });
+  // Ruas secundárias orgânicas: do anel para a praça ou da avenida
+  // para a muralha — cruzamentos em T, nunca grade paralela.
+  const secNames = pickMany(rng, CAPITAL_SECONDARY_STREETS, 6);
+  for (let i = 0; i < 6; i++) {
+    const fromRing = rng() < 0.5;
+    const angle = rng() * Math.PI * 2;
+    let start: Point;
+    if (fromRing) {
+      start = { x: cx + 8 * Math.cos(angle), y: cy + 8 * Math.sin(angle) };
+    } else {
+      // Começa na avenida, longe da praça (cruzamento em T).
+      const along = (rng() < 0.5 ? -1 : 1) * (3 + rng() * 4);
+      start =
+        rng() < 0.5
+          ? { x: cx + along, y: cy }
+          : { x: cx, y: cy + along };
     }
+    const dStart = dist(start.x, start.y, cx, cy);
+    // Do anel vai para a praça; da avenida vai para a muralha.
+    // Em diagonal: nunca em cima da avenida de onde saiu.
+    const outward = !fromRing;
+    const end = diagonalEnd(
+      rng,
+      start,
+      cx,
+      cy,
+      dStart < plaza.r + 1.2 ? true : outward,
+      plaza.r + 1.0,
+      wallR - 0.8,
+    );
+    const isAlley = i >= 4;
+    streets.push({
+      id: `${city.id}-sec-${i}`,
+      name: secNames[i] as string,
+      kind: isAlley ? "alley" : "street",
+      points: curvedPath(rng, start, end, 0.7),
+      width: isAlley ? 0.6 : 1.0,
+      major: false,
+    });
   }
+  const buildings = placeBuildingsAlongStreets(rng, {
+    cx,
+    cy,
+    radius,
+    plaza,
+    wallR,
+    gates,
+    streets,
+    kindFor: (_x, _y, nearPlaza, r) =>
+      nearPlaza
+        ? r() < 0.5
+          ? "hall"
+          : "market"
+        : r() < 0.06
+          ? "tower"
+          : "house",
+  });
+  const trees = treesAlongAvenues(rng, streets, plaza);
   return {
     cityId: city.id,
     name: city.name,
@@ -265,17 +670,19 @@ function buildCapital(city: WorldCity, rng: () => number): CityLayout {
     radius,
     walls: { r: wallR, gates },
     palisade: null,
-    plaza: { x: cx, y: cy, r: 2.2, name: "Praça Central" },
+    plaza,
     rings: [{ r: 8, name: "Rua da Muralha" }],
     streets,
     districts,
     buildings,
+    trees,
   };
 }
 
 function buildCity(city: WorldCity, rng: () => number): CityLayout {
   const { x: cx, y: cy } = city;
   const radius = cityRadius("city");
+  const plaza = { x: cx, y: cy, r: 1.8, name: "Praça do Mercado" };
   const districtNames = pickMany(rng, CITY_DISTRICTS, 3);
   const districts: DistrictDef[] = [
     { name: districtNames[0] as string, x: cx - 5, y: cy - 4, rx: 4, ry: 3.5 },
@@ -286,49 +693,78 @@ function buildCity(city: WorldCity, rng: () => number): CityLayout {
     {
       id: `${city.id}-av-central`,
       name: "Avenida Central",
-      points: [
+      kind: "avenue",
+      points: curvedPath(
+        rng,
         { x: cx, y: cy - 9 },
         { x: cx, y: cy + 9 },
-      ],
+        1.0,
+      ),
       width: 1.4,
       major: true,
     },
     {
       id: `${city.id}-rua-mercado`,
       name: "Rua do Mercado",
-      points: [
+      kind: "avenue",
+      points: curvedPath(
+        rng,
         { x: cx - 9, y: cy },
         { x: cx + 9, y: cy },
-      ],
+        1.0,
+      ),
       width: 1.4,
       major: true,
     },
   ];
-  const buildings: BuildingDef[] = [];
-  for (let gy = cy - 9; gy <= cy + 9; gy++) {
-    for (let gx = cx - 9; gx <= cx + 9; gx++) {
-      if (dist(gx, gy, cx, cy) > 9) continue;
-      if (isGlobalStreetCell(gx, gy)) continue;
-      if (Math.abs(gx - cx) < 1.1 || Math.abs(gy - cy) < 1.1) continue;
-      if (dist(gx, gy, cx, cy) < 2.8) continue;
-      if (rng() < 0.5) continue;
-      const nearPlaza = dist(gx, gy, cx, cy) < 4.5;
-      buildings.push({
-        x: gx,
-        y: gy,
-        w: 0.6 + rng() * 0.7,
-        d: 0.6 + rng() * 0.7,
-        roof: Math.floor(rng() * 4) as 0 | 1 | 2 | 3,
-        kind: nearPlaza
-          ? rng() < 0.5
-            ? "market"
-            : "hall"
-          : rng() < 0.05
-            ? "tower"
-            : "house",
-      });
-    }
+  // Ruas secundárias orgânicas em T a partir das avenidas.
+  const secNames = pickMany(rng, CITY_SECONDARY_STREETS, 5);
+  for (let i = 0; i < 5; i++) {
+    const along = (rng() < 0.5 ? -1 : 1) * (2.5 + rng() * 4.5);
+    const vertical = rng() < 0.5;
+    const start: Point = vertical
+      ? { x: cx + along, y: cy }
+      : { x: cx, y: cy + along };
+    // Sai da avenida em diagonal e termina na praça ou na borda.
+    const dStart = dist(start.x, start.y, cx, cy);
+    const outward = dStart < plaza.r + 1.2 ? true : rng() < 0.5;
+    const end = diagonalEnd(
+      rng,
+      start,
+      cx,
+      cy,
+      outward,
+      plaza.r + 1.0,
+      radius - 0.5,
+    );
+    const isAlley = i >= 3;
+    streets.push({
+      id: `${city.id}-sec-${i}`,
+      name: secNames[i] as string,
+      kind: isAlley ? "alley" : "street",
+      points: curvedPath(rng, start, end, 0.6),
+      width: isAlley ? 0.6 : 1.0,
+      major: false,
+    });
   }
+  const buildings = placeBuildingsAlongStreets(rng, {
+    cx,
+    cy,
+    radius,
+    plaza,
+    wallR: null,
+    gates: [],
+    streets,
+    kindFor: (_x, _y, nearPlaza, r) =>
+      nearPlaza
+        ? r() < 0.5
+          ? "market"
+          : "hall"
+        : r() < 0.05
+          ? "tower"
+          : "house",
+  });
+  const trees = treesAlongAvenues(rng, streets, plaza);
   return {
     cityId: city.id,
     name: city.name,
@@ -338,11 +774,12 @@ function buildCity(city: WorldCity, rng: () => number): CityLayout {
     radius,
     walls: null,
     palisade: null,
-    plaza: { x: cx, y: cy, r: 1.8, name: "Praça do Mercado" },
+    plaza,
     rings: [],
     streets,
     districts,
     buildings,
+    trees,
   };
 }
 
@@ -366,16 +803,18 @@ function buildVillage(city: WorldCity, rng: () => number): CityLayout {
     streets.push({
       id: `${city.id}-lane-${li}`,
       name: laneNames[li] as string,
+      kind: "alley",
       points,
-      width: 1,
+      width: 0.7,
       major: false,
     });
-    // Casinhas ao longo da ruela.
+    // Casinhas ao longo da ruela, voltadas para ela.
     for (const p of points.slice(1)) {
       if (rng() < 0.35) continue;
       const side = rng() < 0.5 ? 1 : -1;
       const nx = -Math.sin(angle) * side * 1.3;
       const ny = Math.cos(angle) * side * 1.3;
+      const angleDeg = (angle * 180) / Math.PI + (side === 1 ? 180 : 0);
       buildings.push({
         x: Math.round((p.x + nx) * 10) / 10,
         y: Math.round((p.y + ny) * 10) / 10,
@@ -383,6 +822,7 @@ function buildVillage(city: WorldCity, rng: () => number): CityLayout {
         d: 0.7 + rng() * 0.5,
         roof: Math.floor(rng() * 4) as 0 | 1 | 2 | 3,
         kind: "house",
+        angle: Math.round(angleDeg * 10) / 10,
       });
     }
   });
@@ -400,6 +840,7 @@ function buildVillage(city: WorldCity, rng: () => number): CityLayout {
     streets,
     districts: [],
     buildings,
+    trees: [],
   };
 }
 
@@ -421,6 +862,10 @@ function buildOutpost(city: WorldCity, rng: () => number): CityLayout {
   const buildings: BuildingDef[] = [];
   for (const slot of slots) {
     if (rng() < 0.25) continue;
+    // Porta voltada para o pátio central.
+    const dx = cx - slot.x;
+    const dy = cy - slot.y;
+    const angleDeg = (Math.atan2(-dx, dy) * 180) / Math.PI;
     buildings.push({
       x: slot.x,
       y: slot.y,
@@ -428,6 +873,7 @@ function buildOutpost(city: WorldCity, rng: () => number): CityLayout {
       d: slot.kind === "tower" ? 0.9 : 0.9 + rng() * 0.5,
       roof: Math.floor(rng() * 4) as 0 | 1 | 2 | 3,
       kind: slot.kind,
+      angle: Math.round(angleDeg * 10) / 10,
     });
   }
   return {
@@ -451,16 +897,18 @@ function buildOutpost(city: WorldCity, rng: () => number): CityLayout {
       {
         id: `${city.id}-patio`,
         name: null,
+        kind: "alley",
         points: [
           { x: cx, y: y1 },
           { x: cx, y: cy },
         ],
-        width: 1,
+        width: 0.7,
         major: false,
       },
     ],
     districts: [],
     buildings,
+    trees: [],
   };
 }
 
@@ -527,7 +975,9 @@ export function cityAtPoint(
 /**
  * Ruas do grid global visíveis na janela [x0..x1] x [y0..y1]: uma linha
  * vertical para cada x múltiplo de 5 e uma horizontal para cada y
- * múltiplo de 5. Igual ao mapa antigo (ruas a cada 5 células).
+ * múltiplo de 5. Igual ao mapa antigo (ruas a cada 5 células). Dentro
+ * das cidades elas somem sob o chão da cidade — no mapa, desenhe o grid
+ * suave (fino, opaco) e o chão da cidade por cima.
  */
 export function globalStreets(
   x0: number,
