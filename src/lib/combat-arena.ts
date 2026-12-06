@@ -65,6 +65,18 @@
  *   e skills de alcance 1 não alcançam o voador; skills à distância
  *   (alcance 2+) alcançam normalmente. Só o desenho da área mostra
  *   isso — a rolagem não é bloqueada, o mestre arbitra.
+ *
+ * Áreas nomeadas do mapa — SÓ VISUAL (cenário, sem efeito mecânico):
+ * - O grid 16 x 12 é dividido em 6 regiões com nome, ícone e tom
+ *   próprio (ARENA_MAP_AREAS), desenhadas no piso da arena — o
+ *   rótulo fica dentro do piso e inclina junto na vista 2.5D. As
+ *   áreas NÃO mudam movimento, alcance, dano ou qualquer regra; se o
+ *   Jota quiser efeitos de terreno depois, isso é outro trabalho (a
+ *   área de cada casa sai de `areaAt`).
+ * - Um único conjunto de áreas para todas as arenas: 6 áreas por
+ *   arena seriam 20 x 6 = 120 definições, e a imagem de fundo da
+ *   arena já muda o tema (Vulcânica, Aquática, Floresta...). Os
+ *   nomes foram escolhidos para funcionar em qualquer cenário.
  */
 
 import type { SkillType } from "../data/types.ts";
@@ -89,6 +101,51 @@ export const FLY_ELEVATION_PX = 26;
 
 /** Vista da arena: inclinada em perspectiva (2.5D) ou de cima. */
 export type ArenaView = "2.5d" | "topo";
+
+/**
+ * Uma região nomeada do mapa. Retângulo em casas (x, y = canto
+ * superior esquerdo; w, h = largura e altura em casas). Só visual —
+ * ver o cabeçalho do arquivo.
+ */
+export type ArenaMapArea = {
+  id: string;
+  name: string;
+  emoji: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Tom sutil da área sobre o piso (fundo). */
+  tint: string;
+  /** Cor do rótulo da área (e do ponto na legenda). */
+  labelColor: string;
+};
+
+/**
+ * As 6 áreas do mapa. Cobrem o grid 16 x 12 inteiro, sem sobrepor:
+ * faixa de cima (Bosque | Ruínas), faixa do meio (Lago | Círculo do
+ * Duelo | Colina) e a faixa de baixo inteira (Campo). O Círculo do
+ * Duelo fica no centro, onde o combate acontece.
+ */
+export const ARENA_MAP_AREAS: ArenaMapArea[] = [
+  { id: "bosque", name: "Bosque das Brumas", emoji: "🌲", x: 0, y: 0, w: 8, h: 4, tint: "rgba(34, 197, 94, 0.10)", labelColor: "#bbf7d0" },
+  { id: "ruinas", name: "Ruínas Antigas", emoji: "🏛️", x: 8, y: 0, w: 8, h: 4, tint: "rgba(148, 163, 184, 0.12)", labelColor: "#e2e8f0" },
+  { id: "lago", name: "Lago Espelho", emoji: "🌊", x: 0, y: 4, w: 4, h: 4, tint: "rgba(56, 189, 248, 0.12)", labelColor: "#bae6fd" },
+  { id: "circulo", name: "Círculo do Duelo", emoji: "⚔️", x: 4, y: 4, w: 8, h: 4, tint: "rgba(251, 191, 36, 0.10)", labelColor: "#fde68a" },
+  { id: "colina", name: "Colina do Vento", emoji: "⛰️", x: 12, y: 4, w: 4, h: 4, tint: "rgba(45, 212, 191, 0.10)", labelColor: "#99f6e4" },
+  { id: "campo", name: "Campo das Cinzas", emoji: "🌾", x: 0, y: 8, w: 16, h: 4, tint: "rgba(234, 179, 8, 0.08)", labelColor: "#fef08a" },
+];
+
+/** A área do mapa que contém a casa (x, y) — null fora do grid. */
+export function areaAt(x: number, y: number): ArenaMapArea | null {
+  if (x < 0 || x >= ARENA_COLS || y < 0 || y >= ARENA_ROWS) return null;
+  for (const area of ARENA_MAP_AREAS) {
+    if (x >= area.x && x < area.x + area.w && y >= area.y && y < area.y + area.h) {
+      return area;
+    }
+  }
+  return null;
+}
 
 /**
  * Id do World Boss como participante da arena. O boss não é personagem

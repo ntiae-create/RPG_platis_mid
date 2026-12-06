@@ -13,6 +13,7 @@ import { finalStats } from "@/lib/stats";
 import { getCharacterKit, characterBrasaoLevel } from "@/data/character-kits";
 import {
   ARENA_COLS,
+  ARENA_MAP_AREAS,
   ARENA_ROWS,
   ARENA_TILT_DEG,
   BASIC_ATTACK_RANGE,
@@ -130,6 +131,41 @@ function ArenaGrid({
               backgroundSize: "6.25% 8.333333%",
             }}
           />
+          {/* Áreas nomeadas do mapa — só visual (ARENA_MAP_AREAS em
+              combat-arena.ts): tom sutil + rótulo no centro de cada
+              área. Ficam dentro do piso, então inclinam junto na
+              vista 2.5D. pointer-events-none para o clique cair na
+              casa de baixo. */}
+          {ARENA_MAP_AREAS.map((area) => (
+            <div
+              key={area.id}
+              aria-hidden="true"
+              className="pointer-events-none absolute z-0 ring-1 ring-inset ring-white/10"
+              style={{
+                left: `${(area.x / 16) * 100}%`,
+                top: `${(area.y / 12) * 100}%`,
+                width: `${(area.w / 16) * 100}%`,
+                height: `${(area.h / 12) * 100}%`,
+                background: area.tint,
+              }}
+            />
+          ))}
+          {ARENA_MAP_AREAS.map((area) => (
+            <div
+              key={`${area.id}-label`}
+              aria-hidden="true"
+              className="pointer-events-none absolute z-[3] -translate-x-1/2 -translate-y-1/2 whitespace-nowrap text-center text-[10px] font-bold sm:text-xs"
+              style={{
+                left: `${((area.x + area.w / 2) / 16) * 100}%`,
+                top: `${((area.y + area.h / 2) / 12) * 100}%`,
+                color: area.labelColor,
+                textShadow:
+                  "0 1px 4px rgba(0,0,0,0.9), 0 0 8px rgba(0,0,0,0.6)",
+              }}
+            >
+              {area.emoji} {area.name}
+            </div>
+          ))}
           {cells.map(({ x, y }) => {
             const kind = highlights.get(`${x},${y}`);
             return (
@@ -660,6 +696,20 @@ const nextTurn = usePlatis((s) => s.nextTurn);
               <span><span className="text-red-400">■</span> Área de acerto</span>
               <span><span className="text-emerald-400">■</span> Onde dá para andar</span>
               <span>🪽 No ar (voando) — corpo a corpo não alcança</span>
+            </div>
+            {/* Legenda das áreas nomeadas do mapa (só cenário, sem
+                efeito no combate). */}
+            <div className="mt-1 flex flex-wrap justify-center gap-x-3 gap-y-1 text-[10px] text-muted">
+              {ARENA_MAP_AREAS.map((area) => (
+                <span key={area.id} className="flex items-center gap-1">
+                  <span
+                    className="inline-block h-2.5 w-2.5 rounded-sm ring-1 ring-white/20"
+                    style={{ background: area.labelColor }}
+                    aria-hidden="true"
+                  />
+                  {area.emoji} {area.name}
+                </span>
+              ))}
             </div>
             {movingParticipantId && movingRemaining !== null && (
               <p className="mt-1 text-center text-[11px]">

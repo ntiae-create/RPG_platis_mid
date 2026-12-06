@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   ARENA_COLS,
+  ARENA_MAP_AREAS,
   ARENA_ROWS,
   ARENA_TILT_DEG,
   BASIC_ATTACK_RANGE,
@@ -9,6 +10,7 @@ import {
   DEFAULT_SKILL_RANGE_BY_TYPE,
   FLY_ELEVATION_PX,
   MOVE_PER_TURN,
+  areaAt,
   areaCells,
   canHitTarget,
   canMoveParticipant,
@@ -285,5 +287,52 @@ describe("voo (airborne)", () => {
     assert.equal(canHitTarget(1, 1, false), true);
     assert.equal(canHitTarget(1, 2, false), false);
     assert.equal(canHitTarget(6, 6, false), true);
+  });
+});
+
+describe("áreas nomeadas do mapa (só visual)", () => {
+  it("são 6 áreas, com id, nome e emoji", () => {
+    assert.equal(ARENA_MAP_AREAS.length, 6);
+    const ids = new Set(ARENA_MAP_AREAS.map((a) => a.id));
+    assert.equal(ids.size, 6);
+    for (const area of ARENA_MAP_AREAS) {
+      assert.ok(area.name.length > 0);
+      assert.ok(area.emoji.length > 0);
+      assert.ok(area.w > 0 && area.h > 0);
+      assert.ok(area.x >= 0 && area.y >= 0);
+      assert.ok(area.x + area.w <= ARENA_COLS);
+      assert.ok(area.y + area.h <= ARENA_ROWS);
+    }
+  });
+
+  it("cobrem o grid inteiro, cada casa em exatamente 1 área", () => {
+    const covered = new Map<string, number>();
+    for (let y = 0; y < ARENA_ROWS; y += 1) {
+      for (let x = 0; x < ARENA_COLS; x += 1) {
+        const area = areaAt(x, y);
+        assert.ok(area, `casa ${x},${y} sem área`);
+        covered.set(`${x},${y}`, (covered.get(`${x},${y}`) ?? 0) + 1);
+      }
+    }
+    assert.equal(covered.size, ARENA_COLS * ARENA_ROWS);
+    assert.ok([...covered.values()].every((n) => n === 1));
+  });
+
+  it("cada área resolve nas casas certas", () => {
+    assert.equal(areaAt(0, 0)?.id, "bosque");
+    assert.equal(areaAt(7, 3)?.id, "bosque");
+    assert.equal(areaAt(15, 0)?.id, "ruinas");
+    assert.equal(areaAt(2, 5)?.id, "lago");
+    assert.equal(areaAt(8, 5)?.id, "circulo");
+    assert.equal(areaAt(4, 4)?.id, "circulo");
+    assert.equal(areaAt(13, 5)?.id, "colina");
+    assert.equal(areaAt(8, 10)?.id, "campo");
+    assert.equal(areaAt(0, 11)?.id, "campo");
+  });
+
+  it("fora do grid não há área", () => {
+    assert.equal(areaAt(-1, 0), null);
+    assert.equal(areaAt(16, 0), null);
+    assert.equal(areaAt(0, 12), null);
   });
 });
