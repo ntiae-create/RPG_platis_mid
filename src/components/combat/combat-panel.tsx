@@ -5,11 +5,22 @@ import { CharacterCard } from "@/components/character/character-card";
 import { WorldBossCard } from "./world-boss-card";
 import { WorldBossCombatPanel } from "./world-boss-combat-panel";
 import type { Character, CombatEnemy } from "@/data/types";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import { PassiveIndicators } from "./passive-indicators";
 import { listPassiveVisuals } from "@/lib/passives";
 import { finalStats } from "@/lib/stats";
 import { getCharacterKit, characterBrasaoLevel } from "@/data/character-kits";
+import {
+  BASIC_ATTACK_RANGE,
+  MOVE_PER_TURN,
+  areaCells,
+  canMoveParticipant,
+  cellKey,
+  cellsWithin,
+  manhattan,
+  skillRangeInfo,
+} from "@/lib/combat-arena";
+import type { CombatMoveP2PMessage } from "@/lib/multiplayer/skill-events";
 
 export function CombatPanel() {
   const [movingParticipantId, setMovingParticipantId] = useState<string | null>(null);
@@ -63,7 +74,12 @@ const nextTurn = usePlatis((s) => s.nextTurn);
   const combatNpcIds = usePlatis((s) => s.combatNpcIds);
   const combatParticipants = usePlatis((s) => s.combatParticipants);
   const combatPositions = usePlatis((s) => s.combatPositions);
+  const combatMovement = usePlatis((s) => s.combatMovement);
   const moveCombatParticipant = usePlatis((s) => s.moveCombatParticipant);
+  const selfId = usePlatis((s) => s.selfId);
+  // Skill em prévia: primeiro clique seleciona (mostra a área no grid),
+  // segundo clique (ou "Rolar agora") executa. "kit:<id>" ou id da skill.
+  const [previewSkillId, setPreviewSkillId] = useState<string | null>(null);
   const slots = usePlatis((s) => s.slots);
   const attackerId = usePlatis((s) => s.attackerId);
   const defenderId = usePlatis((s) => s.defenderId);
@@ -78,7 +94,23 @@ const nextTurn = usePlatis((s) => s.nextTurn);
   const trap = usePlatis((s) => s.trap);
   const disarm = usePlatis((s) => s.disarmTrap);
 
+  const canMoveHere = useCallback(
+    (id: string) => canMoveParticipant(role, selfId, id),
+    [role, selfId],
+  );
+
+  // Move local (otimista) + avisa o mestre por P2P, que aplica com
+  // autoridade e sincroniza todo mundo pelo snapshot de combate.
+  const sendCombatMove = useCallback((id: string, x: number, y: number) => {
+    moveCombatParticipant(id, x, y);
+    if (role !== "mestre") {
+      const detail: CombatMoveP2PMessage = { type: "combat-move", characterId: id, x, y };
+      window.dispatchEvent(new CustomEvent("platis-combat-move", { detail }));
+    }
+  }, [moveCombatParticipant, role]);
+
   const moveArenaBy = useCallback((id: string, dx: number, dy: number) => {
+    if (!canMoveHere(id)) return;
     const state = usePlatis.getState();
     const position = state.combatPositions[id];
     if (!position) return;
@@ -89,8 +121,8 @@ const nextTurn = usePlatis((s) => s.nextTurn);
       if (state.characters[id]) attemptEscape(id);
       return;
     }
-    moveCombatParticipant(id, x, y);
-  }, [attemptEscape, moveCombatParticipant]);
+    sendCombatMove(id, x, y);
+  }, [attemptEscape, canMoveHere, sendCombatMove]);
 
   useEffect(() => {
     if (!combatActive || combatMode === "world-boss") return;
@@ -125,10 +157,81 @@ const nextTurn = usePlatis((s) => s.nextTurn);
     return () => window.removeEventListener("keydown", onArenaKeyDown);
   }, [combatActive, combatMode, movingParticipantId, moveArenaBy]);
 
+  // Jogador: o token selecionado é sempre o próprio personagem — os
+  // outros nem são clicáveis (ver os chips abaixo).
+  useEffect(() => {
+    if (!combatActive || combatMode === "world-boss") return;
+    if (role === "mestre") return;
+    if (!selfId || !combatParticipants.includes(selfId)) return;
+    if (movingParticipantId !== selfId) setMovingParticipantId(selfId);
+  }, [combatActive, combatMode, role, selfId, combatParticipants, movingParticipantId]);
+
+  // A prévia é da skill do atacante atual; trocou o atacante, limpa.
+  useEffect(() => {
+    setPreviewSkillId(null);
+  }, [attackerId]);
+
   const attacker = attackerId ? (characters[attackerId] ?? combatEnemies[attackerId] ?? null) : null;
   const defender = defenderId ? (characters[defenderId] ?? combatEnemies[defenderId] ?? null) : null;
   const attackerEnemy = attackerId ? combatEnemies[attackerId] ?? null : null;
   const defenderEnemy = defenderId ? combatEnemies[defenderId] ?? null : null;
+
+  const positionOrDefault = useCallback((id: string) => {
+    const position = combatPositions[id];
+    if (position) return position;
+    const isEnemy = Boolean(combatEnemies[id]);
+    return {
+      x: isEnemy ? 14 : 1,
+      y: Math.min(11, 2 + Math.max(0, combatParticipants.indexOf(id)) * 2),
+    };
+  }, [combatPositions, combatEnemies, combatParticipants]);
+
+  const attackerPos = attackerId ? positionOrDefault(attackerId) : null;
+  const defenderPos = defenderId ? positionOrDefault(defenderId) : null;
+
+  // Skill em prévia (kit ou regular). Sem prévia, o grid mostra o
+  // alcance do ataque básico (1 casa, corpo a corpo).
+  const previewSkill = (() => {
+    if (!previewSkillId || !attacker || !("raceId" in attacker)) return null;
+    if (previewSkillId.startsWith("kit:")) {
+      return getCharacterKit(attacker)?.skills.find((sk) => sk.id === previewSkillId.slice(4)) ?? null;
+    }
+    return attacker.skills.find((sk) => sk.id === previewSkillId) ?? null;
+  })();
+  const previewInfo = previewSkill
+    ? skillRangeInfo(previewSkill)
+    : { range: BASIC_ATTACK_RANGE, target: "unico" as const, radius: 0 };
+  const defenderDist =
+    attackerPos && defenderPos ? manhattan(attackerPos, defenderPos) : null;
+  const outOfRange = defenderDist !== null && defenderDist > previewInfo.range;
+
+  const rangeCells = useMemo(
+    () => (attackerPos ? cellsWithin(attackerPos, previewInfo.range) : []),
+    [attackerPos, previewInfo.range],
+  );
+  const areaCellsForTarget = useMemo(() => {
+    if (!defenderPos) return [];
+    if (previewInfo.target === "area") return areaCells(defenderPos, previewInfo.radius);
+    return [defenderPos];
+  }, [defenderPos, previewInfo.target, previewInfo.radius]);
+
+  // Casas que o participante selecionado ainda pode andar neste turno.
+  const movingPos = movingParticipantId ? positionOrDefault(movingParticipantId) : null;
+  const movingRemaining = movingParticipantId
+    ? (combatMovement[movingParticipantId] ?? MOVE_PER_TURN)
+    : null;
+  const reachableCells = useMemo(
+    () => (movingPos && movingRemaining !== null ? cellsWithin(movingPos, movingRemaining) : []),
+    [movingPos, movingRemaining],
+  );
+  // Prioridade na hora de pintar: área > alcance > movimento.
+  const highlightByCell = useMemo(() => {
+    const map = new Map<string, "move" | "range" | "area">();
+    for (const cell of reachableCells) map.set(cellKey(cell), "move");
+    for (const cell of rangeCells) map.set(cellKey(cell), "range");
+    for (const cell of areaCellsForTarget) map.set(cellKey(cell), "area");
+    return map;
+  }, [reachableCells, rangeCells, areaCellsForTarget]);
   const roster: (Character | CombatEnemy)[] = [];
   for (const id of slots) {
     if (id && characters[id]) roster.push(characters[id]);
@@ -168,9 +271,11 @@ const nextTurn = usePlatis((s) => s.nextTurn);
                 </p>
               </div>
               <span className="text-[10px] text-muted">
-                {movingParticipantId
-                  ? "Escolha uma direção"
-                  : "Selecione um participante"}
+                {role === "mestre"
+                  ? movingParticipantId
+                    ? "Escolha uma direção"
+                    : "Selecione um participante"
+                  : "Você move só o seu personagem"}
               </span>
             </div>
 
@@ -193,12 +298,15 @@ const nextTurn = usePlatis((s) => s.nextTurn);
                 const fighter = characters[id] ?? combatEnemies[id] ?? null;
                 if (!fighter) return null;
                 const selected = movingParticipantId === id;
+                const movable = canMoveHere(id);
 
                 return (
                   <Button
                     key={id}
                     variant={selected ? "secondary" : "ghost"}
                     className="h-7 px-2 text-[10px]"
+                    disabled={!movable}
+                    title={movable ? undefined : "Só o Mestre move este participante — você move só o seu personagem"}
                     onClick={() => setMovingParticipantId(selected ? null : id)}
                   >
                     {combatEnemies[id] ? "E" : combatNpcIds.includes(id) ? "N" : "P"} · {fighter.name}
@@ -212,11 +320,11 @@ const nextTurn = usePlatis((s) => s.nextTurn);
                 className="relative aspect-[4/3] w-full"
                 style={{ backgroundColor: "#171717" }}
                 onClick={(event) => {
-                  if (!movingParticipantId) return;
+                  if (!movingParticipantId || !canMoveHere(movingParticipantId)) return;
                   const rect = event.currentTarget.getBoundingClientRect();
                   const x = Math.min(15, Math.floor(((event.clientX - rect.left) / rect.width) * 16));
                   const y = Math.min(11, Math.floor(((event.clientY - rect.top) / rect.height) * 12));
-                  moveCombatParticipant(movingParticipantId, x, y);
+                  sendCombatMove(movingParticipantId, x, y);
                 }}
               >
                 <img
@@ -237,6 +345,26 @@ const nextTurn = usePlatis((s) => s.nextTurn);
                     backgroundSize: "6.25% 8.333333%",
                   }}
                 />
+                {/* Área de acerto e movimento: âmbar = alcance da skill (ou
+                    do ataque básico), vermelho = área de efeito ao redor do
+                    alvo, verde = casas que o participante selecionado pode
+                    andar neste turno. */}
+                {[...highlightByCell.entries()].map(([key, kind]) => {
+                  const [x, y] = key.split(",").map(Number);
+                  return (
+                    <div
+                      key={key}
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute z-[2] ${kind === "area" ? "bg-red-500/45 ring-1 ring-red-400" : kind === "range" ? "bg-amber-400/25" : "bg-emerald-400/20"}`}
+                      style={{
+                        left: `${(x / 16) * 100}%`,
+                        top: `${(y / 12) * 100}%`,
+                        width: "6.25%",
+                        height: "8.333333%",
+                      }}
+                    />
+                  );
+                })}
                 {[...new Set([...Object.keys(combatPositions), ...combatParticipants])].map((id) => {
                   const position = combatPositions[id] ?? {
                     x: combatEnemies[id] ? 14 : 1,
@@ -245,11 +373,12 @@ const nextTurn = usePlatis((s) => s.nextTurn);
                   const fighter = characters[id] ?? combatEnemies[id] ?? null;
                   if (!fighter) return null;
                   const isEnemy = Boolean(combatEnemies[id]);
+                  const targetOutOfRange = defenderId === id && outOfRange;
 
                   return (
                     <div
                       key={id}
-                      className={`absolute z-10 flex h-[8.333333%] w-[6.25%] -translate-x-1/2 -translate-y-1/2 items-center justify-center overflow-hidden rounded border-2 ${isEnemy ? "border-red-500 bg-red-950" : "border-sky-400 bg-sky-950"} ${movingParticipantId === id ? "ring-2 ring-yellow-300" : ""}`}
+                      className={`absolute z-10 flex h-[8.333333%] w-[6.25%] -translate-x-1/2 -translate-y-1/2 items-center justify-center overflow-hidden rounded border-2 ${isEnemy ? "border-red-500 bg-red-950" : "border-sky-400 bg-sky-950"} ${movingParticipantId === id ? "ring-2 ring-yellow-300" : ""} ${targetOutOfRange ? "shadow-[0_0_0_3px_rgba(239,68,68,0.9)]" : ""}`}
                       style={{
                         left: `${((position.x + 0.5) / 16) * 100}%`,
                         top: `${((position.y + 0.5) / 12) * 100}%`,
@@ -267,11 +396,48 @@ const nextTurn = usePlatis((s) => s.nextTurn);
               </div>
             </div>
 
+            <div className="mt-2 flex flex-wrap justify-center gap-x-3 gap-y-1 text-[10px] text-muted">
+              <span><span className="text-amber-400">■</span> Alcance {previewSkill ? `de ${previewSkill.name}` : "do ataque básico"}</span>
+              <span><span className="text-red-400">■</span> Área de acerto</span>
+              <span><span className="text-emerald-400">■</span> Onde dá para andar</span>
+            </div>
+            {movingParticipantId && movingRemaining !== null && (
+              <p className="mt-1 text-center text-[11px]">
+                Movimento de {characters[movingParticipantId]?.name ?? combatEnemies[movingParticipantId]?.name ?? "—"}: {movingRemaining}/{MOVE_PER_TURN} casas neste turno
+              </p>
+            )}
+            {attacker && defender && defenderDist !== null && (
+              <p className={`mt-1 text-center text-[11px] ${outOfRange ? "font-semibold text-red-400" : "text-muted"}`}>
+                {outOfRange
+                  ? `⚠ ${defender.name} está fora de alcance — ${defenderDist} casas (alcance ${previewInfo.range})`
+                  : `${defender.name} está a ${defenderDist} ${defenderDist === 1 ? "casa" : "casas"} (alcance ${previewInfo.range})`}
+              </p>
+            )}
+            {previewSkill && previewSkillId && (
+              <div className="mt-2 flex flex-wrap items-center justify-center gap-2 rounded-md border border-line bg-raised/40 p-2">
+                <span className="text-xs">
+                  {previewSkill.name} — alcance {previewInfo.range} · {previewInfo.target === "area" ? `área (raio ${previewInfo.radius})` : "alvo único"}
+                </span>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    rollCombat(previewSkill.type === "ataque-magico" ? "magical" : "physical", previewSkillId);
+                    setPreviewSkillId(null);
+                  }}
+                >
+                  Rolar agora
+                </Button>
+                <Button size="sm" variant="secondary" onClick={() => setPreviewSkillId(null)}>
+                  Cancelar
+                </Button>
+              </div>
+            )}
+
             <div className="mt-3 flex flex-col items-center gap-1">
               <Button
                 size="icon"
                 variant="secondary"
-                disabled={!movingParticipantId}
+                disabled={!movingParticipantId || !canMoveHere(movingParticipantId)}
                 onClick={() => movingParticipantId && moveArenaBy(movingParticipantId, 0, -1)}
                 aria-label="Mover para frente"
               >↑</Button>
@@ -279,14 +445,14 @@ const nextTurn = usePlatis((s) => s.nextTurn);
                 <Button
                   size="icon"
                   variant="secondary"
-                  disabled={!movingParticipantId}
+                  disabled={!movingParticipantId || !canMoveHere(movingParticipantId)}
                   onClick={() => movingParticipantId && moveArenaBy(movingParticipantId, -1, 0)}
                   aria-label="Mover para esquerda"
                 >←</Button>
       <Button
                   size="icon"
                   variant="secondary"
-                  disabled={!movingParticipantId}
+                  disabled={!movingParticipantId || !canMoveHere(movingParticipantId)}
                   onClick={() => movingParticipantId && moveArenaBy(movingParticipantId, 1, 0)}
                   aria-label="Mover para direita"
                 >→</Button>
@@ -294,7 +460,7 @@ const nextTurn = usePlatis((s) => s.nextTurn);
               <Button
                 size="icon"
                 variant="secondary"
-                disabled={!movingParticipantId}
+                disabled={!movingParticipantId || !canMoveHere(movingParticipantId)}
                 onClick={() => movingParticipantId && moveArenaBy(movingParticipantId, 0, 1)}
                 aria-label="Mover para trás"
               >↓</Button>
@@ -419,34 +585,55 @@ const nextTurn = usePlatis((s) => s.nextTurn);
             </Button>
             {attacker && "name" in attacker && getCharacterKit(attacker)?.skills
               .filter((sk) => !sk.brasaoLevel || characterBrasaoLevel(attacker) >= sk.brasaoLevel)
-              .map((sk) => (
-                <Button
-                  key={sk.id}
-                  variant="outline"
-                  disabled={!combatActive}
-                  onClick={() => rollCombat(sk.type === "ataque-magico" ? "magical" : "physical", "kit:"+sk.id)}
-                >
-                  {sk.name}
-                </Button>
-              ))}
+              .map((sk) => {
+                const fullId = `kit:${sk.id}`;
+                const selected = previewSkillId === fullId;
+                return (
+                  <Button
+                    key={sk.id}
+                    variant={selected ? "default" : "outline"}
+                    disabled={!combatActive}
+                    onClick={() => {
+                      // 1º clique mostra a área no grid; 2º clique rola.
+                      if (selected) {
+                        rollCombat(sk.type === "ataque-magico" ? "magical" : "physical", fullId);
+                        setPreviewSkillId(null);
+                      } else {
+                        setPreviewSkillId(fullId);
+                      }
+                    }}
+                  >
+                    {selected ? `Rolar: ${sk.name}` : sk.name}
+                  </Button>
+                );
+              })}
             {attacker?.skills
               .filter((sk) => sk.status === "approved" && sk.name)
               .sort((a, b) => a.slot - b.slot)
-              .map((sk) => (
-                <Button
-                  key={sk.id}
-                  variant="outline"
-                  disabled={!defender}
-                  onClick={() =>
-                    rollCombat(
-                      sk.type === "ataque-magico" ? "magical" : "physical",
-                      sk.id,
-                    )
-                  }
-                >
-                  {sk.name}
-                </Button>
-              ))}
+              .map((sk) => {
+                const selected = previewSkillId === sk.id;
+                return (
+                  <Button
+                    key={sk.id}
+                    variant={selected ? "default" : "outline"}
+                    disabled={!defender}
+                    onClick={() => {
+                      // 1º clique mostra a área no grid; 2º clique rola.
+                      if (selected) {
+                        rollCombat(
+                          sk.type === "ataque-magico" ? "magical" : "physical",
+                          sk.id,
+                        );
+                        setPreviewSkillId(null);
+                      } else {
+                        setPreviewSkillId(sk.id);
+                      }
+                    }}
+                  >
+                    {selected ? `Rolar: ${sk.name}` : sk.name}
+                  </Button>
+                );
+              })}
           </div>
           {attacker && "raceId" in attacker && combatActive && (
             <div className="mt-3">

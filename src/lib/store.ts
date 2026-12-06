@@ -107,6 +107,12 @@ import {
 import { createCharacter, finalStats, makeEmptySkills, skillSlots } from "./stats";
 import { applyDamage, resolveAttack, resolveEnemyAttack, type CombatKind } from "./combat";
 import {
+  MOVE_PER_TURN,
+  canMoveParticipant,
+  clampArenaPos,
+  movementCost,
+} from "./combat-arena";
+import {
   emptyPassiveState,
   raceCombatStart,
   classBufaoCombatStart,
@@ -360,6 +366,8 @@ type AppState = {
   combatParticipants: string[];
   combatXpParticipants: string[];
   combatPositions: Record<string, { x: number; y: number }>;
+  /** Casas de movimento restantes neste turno, por participante. */
+  combatMovement: Record<string, number>;
   allowBossEscape: boolean;
   attackerId: string | null;
   defenderId: string | null;
@@ -562,6 +570,7 @@ function empty(): Pick<
   | "combatParticipants"
   | "combatXpParticipants"
   | "combatPositions"
+  | "combatMovement"
   | "allowBossEscape"
   | "combatOrder"
   | "combatTurnIndex"
@@ -612,6 +621,7 @@ function empty(): Pick<
     combatParticipants: [],
     combatXpParticipants: [],
     combatPositions: {},
+    combatMovement: {},
     allowBossEscape: false,
     attackerId: null,
     combatEnemies: {},
@@ -1688,26 +1698,49 @@ export const usePlatis = create<AppState>()(
         const participants = get().combatParticipants;
         const exists = participants.includes(id);
 
+        if (exists) {
+          const combatMovement = { ...get().combatMovement };
+          delete combatMovement[id];
+          set({
+            combatParticipants: participants.filter((participantId) => participantId !== id),
+            combatMovement,
+          });
+          return;
+        }
+
         set({
-          combatParticipants: exists
-            ? participants.filter((participantId) => participantId !== id)
-            : [...participants, id],
+          combatParticipants: [...participants, id],
         });
       },
 
       moveCombatParticipant: (id, x, y) => {
-        if (!get().combatParticipants.includes(id)) return;
+        const state = get();
+        if (!state.combatParticipants.includes(id)) return;
+        // Dono do movimento: o mestre move todo mundo; o jogador move
+        // só o próprio personagem (s.selfId). Sem isso qualquer um
+        // movia qualquer token no grid.
+        if (!canMoveParticipant(state.role, state.selfId, id)) return;
 
-        const nextX = Math.max(0, Math.min(15, Math.round(x)));
-        const nextY = Math.max(0, Math.min(11, Math.round(y)));
+        const from = state.combatPositions[id] ?? {
+          x: state.combatEnemies[id] ? 14 : 1,
+          y: 2,
+        };
+        const target = clampArenaPos(x, y);
+        const cost = movementCost(from, target);
+        if (cost === 0) return;
+        // Limite de movimento: 5 casas por turno (ver combat-arena.ts).
+        // Sem registro, o participante ainda tem o turno cheio.
+        const remaining = state.combatMovement[id] ?? MOVE_PER_TURN;
+        if (cost > remaining) return;
 
         set({
           combatPositions: {
             ...get().combatPositions,
-            [id]: {
-              x: nextX,
-              y: nextY,
-            },
+            [id]: target,
+          },
+          combatMovement: {
+            ...get().combatMovement,
+            [id]: remaining - cost,
           },
         });
 
@@ -3451,6 +3484,10 @@ export const usePlatis = create<AppState>()(
           combatXpParticipants: [...order],
           combatOrder: order,
           combatPositions,
+          // Todo mundo começa o combate com o movimento cheio (5 casas).
+          combatMovement: Object.fromEntries(
+            order.map((id) => [id, MOVE_PER_TURN]),
+          ),
           combatTurnIndex: 0,
           combatRound: 1,
           combatStatusEffects: [],
@@ -4041,6 +4078,11 @@ export const usePlatis = create<AppState>()(
             defenderId: targetId,
             pendingCounter: null,
             combatLog: logEntries,
+            // O turno de nextId começou: movimento dele volta para 5.
+            combatMovement: {
+              ...currentState.combatMovement,
+              [nextId]: MOVE_PER_TURN,
+            },
           });
 
           currentState = get();
@@ -4087,6 +4129,7 @@ export const usePlatis = create<AppState>()(
           combatRound: 0,
           attackerId: null,
           combatEnemies: {},
+          combatMovement: {},
           combatStatusEffects: [],
           combatPassiveState: emptyPassiveState(),
           combatArena: get().combatArena,
@@ -4316,6 +4359,7 @@ export const usePlatis = create<AppState>()(
           ? [...new Set([...state.combatParticipants, id])]
           : state.combatParticipants;
         const combatPositions = { ...state.combatPositions };
+        const combatMovement = { ...state.combatMovement };
 
         if (id && fighter && !(id in combatPositions)) {
           const isEnemy = Boolean(state.combatEnemies[id]);
@@ -4326,15 +4370,20 @@ export const usePlatis = create<AppState>()(
           ).length - 1;
 
           combatPositions[id] = {
-            x: isEnemy ? 18 : 1,
+            // Inimigo entra no lado direito do grid 16x12 (x=14, como no
+            // início do combate — antes era 18, fora do grid).
+            x: isEnemy ? 14 : 1,
             y: Math.min(11, 2 + Math.max(0, sameSideCount) * 2),
           };
+          // Quem entra no meio do combate começa com o movimento cheio.
+          combatMovement[id] = MOVE_PER_TURN;
         }
 
         set({
           ...(which === "attacker" ? { attackerId: id } : { defenderId: id }),
           combatParticipants,
           combatPositions,
+          combatMovement,
           combatActive: true,
         });
       },
@@ -5160,6 +5209,7 @@ export const usePlatis = create<AppState>()(
             combatParticipants: [],
             combatOrder: [],
             combatPositions: {},
+            combatMovement: {},
             attackerId: null,
             defenderId: null,
             pendingCounter: null,
@@ -5247,9 +5297,11 @@ export const usePlatis = create<AppState>()(
           : s.combatOrder;
 
         const nextPositions = { ...s.combatPositions };
+        const nextMovement = { ...s.combatMovement };
 
         if (success) {
           delete nextPositions[characterId];
+          delete nextMovement[characterId];
         }
 
         const nextTurnIndex = success
@@ -5271,6 +5323,7 @@ export const usePlatis = create<AppState>()(
           combatOrder: nextOrder,
           combatTurnIndex: nextTurnIndex,
           combatPositions: nextPositions,
+          combatMovement: nextMovement,
           attackerId: nextAttackerId,
           defenderId: nextDefenderId,
           pendingCounter: null,

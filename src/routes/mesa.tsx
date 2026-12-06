@@ -15,7 +15,7 @@ import { WorldPanel } from "@/components/world/world-panel";
 import { usePlatis } from "@/lib/store";
 import type { Character } from "@/data/types";
 import { P2PRoom } from "@/lib/multiplayer";
-import type { SkillP2PMessage } from "@/lib/multiplayer/skill-events";
+import type { SkillP2PMessage, CombatMoveP2PMessage } from "@/lib/multiplayer/skill-events";
 import { Button } from "@/components/ui/button";
 
 export const Route = createFileRoute("/mesa")({ component: MesaPage });
@@ -42,6 +42,7 @@ function createCombatSyncSnapshot() {
     combatXpParticipants: s.combatXpParticipants,
     combatNpcIds: s.combatNpcIds,
     combatPositions: s.combatPositions,
+    combatMovement: s.combatMovement,
     allowBossEscape: s.allowBossEscape,
     attackerId: s.attackerId,
     defenderId: s.defenderId,
@@ -171,6 +172,7 @@ function Mesa() {
               combatXpParticipants: snapshot.combatXpParticipants,
               combatNpcIds: snapshot.combatNpcIds,
               combatPositions: snapshot.combatPositions,
+              combatMovement: snapshot.combatMovement ?? {},
               allowBossEscape: snapshot.allowBossEscape,
               attackerId: snapshot.attackerId,
               defenderId: snapshot.defenderId,
@@ -227,6 +229,29 @@ function Mesa() {
               );
             }
           }
+
+        // Movimento na arena vindo de um jogador: só o mestre aplica,
+        // com autoridade (dono + limite de 5 casas, ver store.ts). O
+        // snapshot de combate do mestre devolve o resultado a todos.
+        if (
+          channel === "reliable" &&
+          typeof data === "object" &&
+          data !== null &&
+          "type" in data &&
+          data.type === "combat-move" &&
+          role === "mestre"
+        ) {
+          const message = data as CombatMoveP2PMessage;
+          const state = usePlatis.getState();
+          if (
+            typeof message.characterId === "string" &&
+            state.characters[message.characterId] &&
+            typeof message.x === "number" &&
+            typeof message.y === "number"
+          ) {
+            state.moveCombatParticipant(message.characterId, message.x, message.y);
+          }
+        }
 
         if (channel === "reliable" && typeof data === "object" && data !== null && "type" in data) {
           const message = data as { type: string; quests?: import("@/lib/store").Quest[]; questId?: string; characterId?: string; accept?: boolean };
@@ -317,6 +342,21 @@ function Mesa() {
       };
     }, []);
     useEffect(() => {
+      const handleCombatMove = (event: Event) => {
+        const customEvent = event as CustomEvent<CombatMoveP2PMessage>;
+        if (customEvent.detail.type !== "combat-move") return;
+        // O mestre aplica o movimento localmente; o snapshot de combate
+        // dele sincroniza todo mundo. Só o jogador precisa avisar.
+        if (role === "mestre") return;
+        p2pRef.current?.send(customEvent.detail);
+      };
+
+      window.addEventListener("platis-combat-move", handleCombatMove);
+      return () => {
+        window.removeEventListener("platis-combat-move", handleCombatMove);
+      };
+    }, [role]);
+    useEffect(() => {
       if (role !== "mestre") return;
 
       const handleSkillDecision = (event: Event) => {
@@ -375,6 +415,7 @@ function Mesa() {
         combatXpParticipants: state.combatXpParticipants,
         combatNpcIds: state.combatNpcIds,
         combatPositions: state.combatPositions,
+        combatMovement: state.combatMovement,
         allowBossEscape: state.allowBossEscape,
         attackerId: state.attackerId,
         defenderId: state.defenderId,

@@ -13,3 +13,16 @@ export type SkillP2PMessage =
       action: "approve" | "reject" | "edit";
       edit?: Partial<Skill>;
     };
+
+/**
+ * Movimento na arena: o jogador move só o próprio personagem e avisa o
+ * mestre, que aplica com autoridade (moveCombatParticipant) e depois
+ * sincroniza todo mundo pelo snapshot de combate. Sem isso o movimento
+ * local do jogador seria sobrescrito pelo próximo snapshot do mestre.
+ */
+export type CombatMoveP2PMessage = {
+  type: "combat-move";
+  characterId: string;
+  x: number;
+  y: number;
+};
