@@ -107,6 +107,7 @@ import {
 import { createCharacter, finalStats, makeEmptySkills, skillSlots } from "./stats";
 import { applyDamage, resolveAttack, resolveEnemyAttack, type CombatKind } from "./combat";
 import {
+  BOSS_PARTICIPANT_ID,
   MOVE_PER_TURN,
   canMoveParticipant,
   clampArenaPos,
@@ -375,6 +376,13 @@ type AppState = {
   combatPositions: Record<string, { x: number; y: number }>;
   /** Casas de movimento restantes neste turno, por participante. */
   combatMovement: Record<string, number>;
+  /**
+   * Quem está voando na arena, por participante. Conceito geral para
+   * seres voadores (o primeiro é o Hræsvelgr, cujo `airborne` do meta
+   * é espelhado aqui em `combatAirborne["world-boss"]`). Sincronizado
+   * pelo snapshot de combate, como combatMovement.
+   */
+  combatAirborne: Record<string, boolean>;
   allowBossEscape: boolean;
   attackerId: string | null;
   defenderId: string | null;
@@ -464,6 +472,8 @@ type AppState = {
   selectFighter: (which: "attacker" | "defender", id: string | null) => void;
   toggleCombatParticipant: (id: string) => void;
   moveCombatParticipant: (id: string, x: number, y: number) => void;
+  /** Marca um participante como voador (ou não) na arena. */
+  setCombatAirborne: (id: string, airborne: boolean) => void;
   /** Declara o nome do personagem que o jogador controla na arena. */
   setArenaIdentityName: (name: string | null) => void;
   setAllowBossEscape: (value: boolean) => void;
@@ -581,6 +591,7 @@ function empty(): Pick<
   | "combatXpParticipants"
   | "combatPositions"
   | "combatMovement"
+  | "combatAirborne"
   | "allowBossEscape"
   | "combatOrder"
   | "combatTurnIndex"
@@ -633,6 +644,7 @@ function empty(): Pick<
     combatXpParticipants: [],
     combatPositions: {},
     combatMovement: {},
+    combatAirborne: {},
     allowBossEscape: false,
     attackerId: null,
     combatEnemies: {},
@@ -1827,6 +1839,30 @@ export const usePlatis = create<AppState>()(
           combatMode: "world-boss",
           combatActive: true,
           worldBossId: bossId,
+          // Arena do boss: jogadores à esquerda, boss à direita — igual
+          // ao combate normal. O boss é um participante ("world-boss")
+          // para aparecer no grid e poder ser movido pelo mestre.
+          combatParticipants: [...playerIds, BOSS_PARTICIPANT_ID],
+          combatPositions: {
+            ...Object.fromEntries(
+              playerIds.map((id, i) => [
+                id,
+                { x: 1, y: Math.min(11, 2 + i * 2) },
+              ]),
+            ),
+            [BOSS_PARTICIPANT_ID]: { x: 14, y: 5 },
+          },
+          combatMovement: Object.fromEntries(
+            [...playerIds, BOSS_PARTICIPANT_ID].map((id) => [
+              id,
+              MOVE_PER_TURN,
+            ]),
+          ),
+          // Hræsvelgr começa voando (airborne: true no meta dele).
+          combatAirborne:
+            bossId === "hraesvelgr"
+              ? { [BOSS_PARTICIPANT_ID]: emptyHraesvelgrMeta().airborne }
+              : {},
           worldBossCombat: {
             bossId,
             level: bossLevel.level,
@@ -2139,6 +2175,22 @@ export const usePlatis = create<AppState>()(
               ? { tsuchigumoMeta: (combat as any)._tsuchiAdv.meta }
               : {}),
           },
+          // O turno de nextId começou: movimento dele volta para 5
+          // (igual ao combate normal).
+          combatMovement: {
+            ...get().combatMovement,
+            [nextId]: MOVE_PER_TURN,
+          },
+          // Hræsvelgr no ar: o token do boss flutua enquanto airborne
+          // (volta a voar depois da Queda do Céu, no turno seguinte).
+          ...((combat as any)._hraeMeta
+            ? {
+                combatAirborne: {
+                  ...get().combatAirborne,
+                  [BOSS_PARTICIPANT_ID]: (combat as any)._hraeMeta.airborne,
+                },
+              }
+            : {}),
           ...(turnNotes.length
             ? {
                 combatLog: [
@@ -2492,6 +2544,12 @@ export const usePlatis = create<AppState>()(
                       },
                       hraesvelgrMeta: resolved.meta,
                       cooldowns: skillExecution.cooldowns,
+                    },
+                    // Queda do Céu desce o boss (airborne: false); as
+                    // outras skills o mantêm no ar — o token acompanha.
+                    combatAirborne: {
+                      ...get().combatAirborne,
+                      [BOSS_PARTICIPANT_ID]: resolved.meta.airborne,
                     },
                     combatLog: [
                       ...resolved.notes.map((text) => ({
@@ -3506,6 +3564,8 @@ export const usePlatis = create<AppState>()(
           combatMovement: Object.fromEntries(
             order.map((id) => [id, MOVE_PER_TURN]),
           ),
+          // Ninguém começa voando (o voo é marcado depois, ex.: boss).
+          combatAirborne: {},
           combatTurnIndex: 0,
           combatRound: 1,
           combatStatusEffects: [],
@@ -3531,6 +3591,11 @@ export const usePlatis = create<AppState>()(
       },
 
       setCombatArena: (arenaId) => set({ combatArena: arenaId }),
+
+      setCombatAirborne: (id, airborne) =>
+        set({
+          combatAirborne: { ...get().combatAirborne, [id]: airborne },
+        }),
 
       setArenaIdentityName: (name) =>
         set({ arenaIdentityName: name ? name.trim() : null }),
@@ -4151,6 +4216,7 @@ export const usePlatis = create<AppState>()(
           attackerId: null,
           combatEnemies: {},
           combatMovement: {},
+          combatAirborne: {},
           combatStatusEffects: [],
           combatPassiveState: emptyPassiveState(),
           combatArena: get().combatArena,
@@ -5231,6 +5297,7 @@ export const usePlatis = create<AppState>()(
             combatOrder: [],
             combatPositions: {},
             combatMovement: {},
+            combatAirborne: {},
             attackerId: null,
             defenderId: null,
             pendingCounter: null,

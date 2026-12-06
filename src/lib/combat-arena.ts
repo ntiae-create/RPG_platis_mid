@@ -42,6 +42,29 @@
  * - Alvo único: só a casa do alvo.
  * - Área (`target: "area"`): casas a até `areaSquares` (padrão 1) da
  *   casa do alvo. Skills de kit não têm `areaSquares`, então usam 1.
+ *
+ * Vista 2.5D e voo:
+ * - A arena é renderizada inclinada em perspectiva (rotateX de
+ *   ARENA_TILT_DEG, CSS 3D puro, sem motor 3D). O clique para mover
+ *   continua funcionando porque cada casa é um elemento próprio — o
+ *   navegador faz o hit-test sob o transform (o cálculo linear por
+ *   getBoundingClientRect quebraria com a inclinação).
+ * - Quem está voando (`combatAirborne[id] === true`) flutua acima da
+ *   casa (translateZ de FLY_ELEVATION_PX) com sombra no chão, marca
+ *   de asa e selo "AR". Na vista de cima a elevação não aparece, mas
+ *   a marca de asa continua.
+ * - Voo é um conceito geral da arena: o mapa `combatAirborne` marca
+ *   qualquer participante como voador (para os próximos seres
+ *   voadores). O primeiro é o Hræsvelgr: o `airborne` do meta dele
+ *   (`HraesvelgrMeta`, "no ar = imune a corpo a corpo") é espelhado
+ *   em `combatAirborne["world-boss"]` — voando no início da luta e
+ *   na Queda do Céu ele desce (airborne: false) e volta no turno
+ *   seguinte.
+ * - Corpo a corpo não acerta quem está no ar (é a regra do
+ *   Hræsvelgr, `hraesvelgrBlocksMelee`, generalizada): ataque básico
+ *   e skills de alcance 1 não alcançam o voador; skills à distância
+ *   (alcance 2+) alcançam normalmente. Só o desenho da área mostra
+ *   isso — a rolagem não é bloqueada, o mestre arbitra.
  */
 
 import type { SkillType } from "../data/types.ts";
@@ -57,6 +80,22 @@ export const MOVE_PER_TURN = 5;
 
 /** Alcance do ataque básico (corpo a corpo). */
 export const BASIC_ATTACK_RANGE = 1;
+
+/** Ângulo da inclinação da arena na vista 2.5D (rotateX, em graus). */
+export const ARENA_TILT_DEG = 50;
+
+/** Altura (translateZ, em px) do token de quem está voando, na vista 2.5D. */
+export const FLY_ELEVATION_PX = 26;
+
+/** Vista da arena: inclinada em perspectiva (2.5D) ou de cima. */
+export type ArenaView = "2.5d" | "topo";
+
+/**
+ * Id do World Boss como participante da arena. O boss não é personagem
+ * nem inimigo comum, então usa um id próprio (posição e voo dele vivem
+ * em combatPositions/combatAirborne como os dos outros participantes).
+ */
+export const BOSS_PARTICIPANT_ID = "world-boss";
 
 export type ArenaPos = { x: number; y: number };
 
@@ -216,6 +255,38 @@ export function canMoveParticipant(
   // Sem papel definido não se move nada (a mesa exige escolher o papel).
   if (role !== "jogador") return false;
   return ownId !== null && ownId === participantId;
+}
+
+/** Este participante está voando (no ar) na arena. */
+export function isAirborne(
+  airborne: Record<string, boolean>,
+  id: string,
+): boolean {
+  return airborne[id] === true;
+}
+
+/**
+ * Corpo a corpo não acerta quem está no ar. É a regra do Hræsvelgr
+ * (`hraesvelgrBlocksMelee`: imune a melee enquanto airborne),
+ * generalizada para qualquer participante voador.
+ */
+export function meleeBlockedByAir(airborne: boolean): boolean {
+  return airborne;
+}
+
+/**
+ * Dá para acertar o alvo com um ataque/skill de alcance `range`, a
+ * `dist` casas de distância, levando o voo em conta: no ar, só
+ * alcance 2+ alcança (o básico e skills de alcance 1 não); no chão,
+ * vale só a distância. Não bloqueia a rolagem — só o desenho da área.
+ */
+export function canHitTarget(
+  range: number,
+  dist: number,
+  airborne: boolean,
+): boolean {
+  if (airborne && range <= 1) return false;
+  return dist <= range;
 }
 
 /** Custo em casas para ir de `from` até `to` (Manhattan). */

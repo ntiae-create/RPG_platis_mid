@@ -3,15 +3,21 @@ import assert from "node:assert/strict";
 import {
   ARENA_COLS,
   ARENA_ROWS,
+  ARENA_TILT_DEG,
   BASIC_ATTACK_RANGE,
+  BOSS_PARTICIPANT_ID,
   DEFAULT_SKILL_RANGE_BY_TYPE,
+  FLY_ELEVATION_PX,
   MOVE_PER_TURN,
   areaCells,
+  canHitTarget,
   canMoveParticipant,
   cellsWithin,
   clampArenaPos,
+  isAirborne,
   isAuthorizedCombatMove,
   manhattan,
+  meleeBlockedByAir,
   movementCost,
   resolveArenaSelfId,
   resolveCharacterIdByName,
@@ -233,5 +239,51 @@ describe("custo de movimento", () => {
   it("5 casas é o máximo de um turno: 6 casas não cabe", () => {
     const cost = movementCost({ x: 1, y: 2 }, { x: 7, y: 2 });
     assert.ok(cost > MOVE_PER_TURN);
+  });
+});
+
+describe("vista 2.5D", () => {
+  it("inclinação é um ângulo válido e a elevação de voo é positiva", () => {
+    assert.ok(ARENA_TILT_DEG > 0 && ARENA_TILT_DEG < 90);
+    assert.ok(FLY_ELEVATION_PX > 0);
+  });
+
+  it("o boss usa um id próprio de participante na arena", () => {
+    assert.equal(BOSS_PARTICIPANT_ID, "world-boss");
+  });
+});
+
+describe("voo (airborne)", () => {
+  it("lê o mapa combatAirborne por participante", () => {
+    const airborne = { "world-boss": true, ayles: false };
+    assert.equal(isAirborne(airborne, "world-boss"), true);
+    assert.equal(isAirborne(airborne, "ayles"), false);
+    assert.equal(isAirborne(airborne, "carrara"), false);
+    assert.equal(isAirborne({}, "world-boss"), false);
+  });
+
+  it("corpo a corpo não acerta quem está no ar (regra do Hræsvelgr)", () => {
+    assert.equal(meleeBlockedByAir(true), true);
+    assert.equal(meleeBlockedByAir(false), false);
+  });
+
+  it("ataque básico (alcance 1) não alcança o voador, nem de perto", () => {
+    assert.equal(canHitTarget(1, 1, true), false);
+    assert.equal(canHitTarget(1, 0, true), false);
+  });
+
+  it("skill à distância alcança o voador se estiver no alcance", () => {
+    // Chamas Críticas (ataque-mágico, alcance 6) a 6 casas: alcança.
+    assert.equal(canHitTarget(6, 6, true), true);
+    // A 7 casas: fora de alcance, como no chão.
+    assert.equal(canHitTarget(6, 7, true), false);
+    // Debuff de alcance 12 (Quebra das Chamas) a 12 casas: alcança.
+    assert.equal(canHitTarget(12, 12, true), true);
+  });
+
+  it("no chão vale só a distância, como antes", () => {
+    assert.equal(canHitTarget(1, 1, false), true);
+    assert.equal(canHitTarget(1, 2, false), false);
+    assert.equal(canHitTarget(6, 6, false), true);
   });
 });

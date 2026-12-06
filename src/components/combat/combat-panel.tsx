@@ -4,6 +4,7 @@ import { usePlatis } from "@/lib/store";
 import { CharacterCard } from "@/components/character/character-card";
 import { WorldBossCard } from "./world-boss-card";
 import { WorldBossCombatPanel } from "./world-boss-combat-panel";
+import { BOSSES, WORLD_BOSS_DETAILS } from "@/data/world";
 import type { Character, CombatEnemy } from "@/data/types";
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { PassiveIndicators } from "./passive-indicators";
@@ -11,17 +12,196 @@ import { listPassiveVisuals } from "@/lib/passives";
 import { finalStats } from "@/lib/stats";
 import { getCharacterKit, characterBrasaoLevel } from "@/data/character-kits";
 import {
+  ARENA_COLS,
+  ARENA_ROWS,
+  ARENA_TILT_DEG,
   BASIC_ATTACK_RANGE,
+  BOSS_PARTICIPANT_ID,
+  FLY_ELEVATION_PX,
   MOVE_PER_TURN,
   areaCells,
+  canHitTarget,
   canMoveParticipant,
   cellKey,
   cellsWithin,
+  isAirborne,
   manhattan,
   resolveArenaSelfId,
   skillRangeInfo,
 } from "@/lib/combat-arena";
+import type { ArenaPos, ArenaView } from "@/lib/combat-arena";
 import type { CombatMoveP2PMessage } from "@/lib/multiplayer/skill-events";
+
+type ArenaToken = {
+  id: string;
+  name: string;
+  /** Letra do token: P (jogador), N (NPC), E (inimigo), B (boss). */
+  label: string;
+  image: string | null;
+  isEnemy: boolean;
+  selected: boolean;
+  outOfRange: boolean;
+  airborne: boolean;
+  pos: ArenaPos;
+};
+
+type ArenaGridProps = {
+  arenaImage: string;
+  view: ArenaView;
+  highlights: Map<string, "move" | "range" | "area">;
+  tokens: ArenaToken[];
+  onCellClick: (x: number, y: number) => void;
+  clickEnabled: boolean;
+};
+
+/**
+ * O grid da arena (16 x 12), usado no combate normal e no de boss.
+ *
+ * Vista 2.5D: o piso inclina em perspectiva (rotateX de
+ * ARENA_TILT_DEG, CSS 3D puro, sem motor 3D) e quem está voando
+ * flutua acima da casa (translateZ) com sombra no chão, marca de asa
+ * e selo "AR". Na vista de cima o piso é plano e só a marca fica.
+ *
+ * O clique para mover continua certo sob a inclinação porque cada
+ * casa é um elemento próprio — o navegador faz o hit-test sob o
+ * transform (o cálculo linear por getBoundingClientRect quebraria
+ * com a inclinação). Os tokens têm pointer-events: none para o
+ * clique cair na casa de baixo.
+ */
+function ArenaGrid({
+  arenaImage,
+  view,
+  highlights,
+  tokens,
+  onCellClick,
+  clickEnabled,
+}: ArenaGridProps) {
+  const is25d = view === "2.5d";
+  const cells: { x: number; y: number }[] = [];
+  for (let y = 0; y < ARENA_ROWS; y += 1) {
+    for (let x = 0; x < ARENA_COLS; x += 1) cells.push({ x, y });
+  }
+  return (
+    <div
+      className="relative mx-auto mt-2 w-full max-w-[760px] overflow-hidden rounded-md border border-line"
+      style={is25d ? { perspective: "1100px" } : undefined}
+    >
+      {is25d && (
+        <img
+          src={`/images/arenas/${arenaImage}`}
+          alt=""
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-30"
+          draggable={false}
+        />
+      )}
+      <div
+        className="relative aspect-[4/3] w-full"
+        style={{ backgroundColor: "#171717" }}
+      >
+        <div
+          className="absolute left-0 w-full"
+          style={
+            is25d
+              ? {
+                  top: "50%",
+                  aspectRatio: "16 / 19.5",
+                  transform: `translateY(-50%) rotateX(${ARENA_TILT_DEG}deg)`,
+                  transformStyle: "preserve-3d",
+                }
+              : { top: 0, aspectRatio: "4 / 3" }
+          }
+        >
+          <img
+            src={`/images/arenas/${arenaImage}`}
+            alt=""
+            className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover"
+            draggable={false}
+            onError={(event) => {
+              console.error("Falha ao carregar arena:", event.currentTarget.src);
+            }}
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-[1]"
+            style={{
+              backgroundImage:
+                "linear-gradient(to right, rgba(220,220,220,0.18) 1px, transparent 1px), linear-gradient(to bottom, rgba(220,220,220,0.18) 1px, transparent 1px)",
+              backgroundSize: "6.25% 8.333333%",
+            }}
+          />
+          {cells.map(({ x, y }) => {
+            const kind = highlights.get(`${x},${y}`);
+            return (
+              <div
+                key={`${x},${y}`}
+                aria-label={`Casa ${x + 1}, ${y + 1}`}
+                className={`absolute z-[2] ${kind === "area" ? "bg-red-500/45 ring-1 ring-red-400" : kind === "range" ? "bg-amber-400/25" : kind === "move" ? "bg-emerald-400/20" : ""} ${clickEnabled ? "cursor-pointer" : ""}`}
+                style={{
+                  left: `${(x / 16) * 100}%`,
+                  top: `${(y / 12) * 100}%`,
+                  width: "6.25%",
+                  height: "8.333333%",
+                }}
+                onClick={() => {
+                  if (clickEnabled) onCellClick(x, y);
+                }}
+              />
+            );
+          })}
+          {tokens.map((token) => (
+            <div key={token.id}>
+              {is25d && token.airborne && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute z-[5]"
+                  style={{
+                    left: `${((token.pos.x + 0.5) / 16) * 100}%`,
+                    top: `${((token.pos.y + 0.5) / 12) * 100}%`,
+                    width: "6.25%",
+                    height: "8.333333%",
+                    transform: "translate(-50%, -50%)",
+                    background:
+                      "radial-gradient(ellipse at center, rgba(0,0,0,0.65) 0%, rgba(0,0,0,0.25) 55%, transparent 75%)",
+                  }}
+                />
+              )}
+              <div
+                className="pointer-events-none absolute z-10"
+                style={{
+                  left: `${((token.pos.x + 0.5) / 16) * 100}%`,
+                  top: `${((token.pos.y + 0.5) / 12) * 100}%`,
+                  width: "6.25%",
+                  height: "8.333333%",
+                  transform: `translate(-50%, -50%)${is25d && token.airborne ? ` translateZ(${FLY_ELEVATION_PX}px)` : ""}`,
+                }}
+                title={token.airborne ? `${token.name} — no ar (voando)` : token.name}
+              >
+                <div
+                  className={`relative flex h-full w-full items-center justify-center overflow-hidden rounded border-2 ${token.isEnemy ? "border-red-500 bg-red-950" : "border-sky-400 bg-sky-950"} ${token.selected ? "ring-2 ring-yellow-300" : ""} ${token.outOfRange ? "shadow-[0_0_0_3px_rgba(239,68,68,0.9)]" : ""}`}
+                >
+                  {token.image ? (
+                    <img src={token.image} alt={token.name} className="h-full w-full object-cover" draggable={false} />
+                  ) : (
+                    <span className="text-[10px] font-bold text-white">{token.label}</span>
+                  )}
+                </div>
+                {token.airborne && (
+                  <span
+                    className="absolute -top-2 -right-2 z-20 flex items-center gap-0.5 rounded-full bg-sky-950/90 px-1 py-px text-[8px] font-bold text-sky-200 ring-1 ring-sky-400"
+                    aria-label="Voando"
+                  >
+                    🪽 AR
+                  </span>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export function CombatPanel() {
   const [movingParticipantId, setMovingParticipantId] = useState<string | null>(null);
@@ -52,6 +232,8 @@ export function CombatPanel() {
   const combatActive = usePlatis((s) => s.combatActive);
   const combatMode = usePlatis((s) => s.combatMode);
   const worldBossId = usePlatis((s) => s.worldBossId);
+  const worldBossCombat = usePlatis((s) => s.worldBossCombat);
+  const combatAirborne = usePlatis((s) => s.combatAirborne);
   const startCombat = usePlatis((s) => s.startCombat);
   const setCombatArena = usePlatis((s) => s.setCombatArena);
   const setWarriorStance = usePlatis((s) => s.setWarriorStance);
@@ -91,6 +273,8 @@ const nextTurn = usePlatis((s) => s.nextTurn);
   // Skill em prévia: primeiro clique seleciona (mostra a área no grid),
   // segundo clique (ou "Rolar agora") executa. "kit:<id>" ou id da skill.
   const [previewSkillId, setPreviewSkillId] = useState<string | null>(null);
+  // Vista da arena: inclinada em perspectiva (2.5D, padrão) ou de cima.
+  const [arenaView, setArenaView] = useState<ArenaView>("2.5d");
   const slots = usePlatis((s) => s.slots);
   const attackerId = usePlatis((s) => s.attackerId);
   const defenderId = usePlatis((s) => s.defenderId);
@@ -144,7 +328,7 @@ const nextTurn = usePlatis((s) => s.nextTurn);
   }, [attemptEscape, canMoveHere, sendCombatMove]);
 
   useEffect(() => {
-    if (!combatActive || combatMode === "world-boss") return;
+    if (!combatActive) return;
 
     const onArenaKeyDown = (event: KeyboardEvent) => {
       if (["INPUT", "TEXTAREA", "SELECT"].includes(
@@ -174,16 +358,23 @@ const nextTurn = usePlatis((s) => s.nextTurn);
 
     window.addEventListener("keydown", onArenaKeyDown);
     return () => window.removeEventListener("keydown", onArenaKeyDown);
-  }, [combatActive, combatMode, movingParticipantId, moveArenaBy]);
+  }, [combatActive, movingParticipantId, moveArenaBy]);
 
   // Jogador: o token selecionado é sempre o próprio personagem (pelo
   // vínculo por nome) — os outros nem são clicáveis (ver os chips).
   useEffect(() => {
-    if (!combatActive || combatMode === "world-boss") return;
+    if (!combatActive) return;
     if (role === "mestre") return;
     if (!ownId || !combatParticipants.includes(ownId)) return;
     if (movingParticipantId !== ownId) setMovingParticipantId(ownId);
-  }, [combatActive, combatMode, role, ownId, combatParticipants, movingParticipantId]);
+  }, [combatActive, role, ownId, combatParticipants, movingParticipantId]);
+
+  // Trocou o modo de combate (normal <-> boss): limpa a seleção e a
+  // prévia de skill, que eram do combate anterior.
+  useEffect(() => {
+    setPreviewSkillId(null);
+    setMovingParticipantId(null);
+  }, [combatMode]);
 
   // A prévia é da skill do atacante atual; trocou o atacante, limpa.
   useEffect(() => {
@@ -222,7 +413,15 @@ const nextTurn = usePlatis((s) => s.nextTurn);
     : { range: BASIC_ATTACK_RANGE, target: "unico" as const, radius: 0 };
   const defenderDist =
     attackerPos && defenderPos ? manhattan(attackerPos, defenderPos) : null;
-  const outOfRange = defenderDist !== null && defenderDist > previewInfo.range;
+  // Corpo a corpo não alcança quem está no ar (regra do Hræsvelgr,
+  // generalizada); skill à distância alcança se estiver no alcance.
+  const defenderAirborne = defenderId
+    ? isAirborne(combatAirborne, defenderId)
+    : false;
+  const blockedByAir = defenderAirborne && previewInfo.range <= 1;
+  const outOfRange =
+    defenderDist !== null &&
+    !canHitTarget(previewInfo.range, defenderDist, defenderAirborne);
 
   const rangeCells = useMemo(
     () => (attackerPos ? cellsWithin(attackerPos, previewInfo.range) : []),
@@ -264,9 +463,76 @@ const nextTurn = usePlatis((s) => s.nextTurn);
     .map((id) => characters[id])
     .filter((ch): ch is Character => Boolean(ch) && !ch.isMaster);
 
-  if (combatMode === "world-boss") {
-    return <WorldBossCombatPanel />;
-  }
+  // World Boss como participante da arena (id "world-boss"): nome e
+  // imagem vêm dos dados do boss; a posição e o voo vivem em
+  // combatPositions/combatAirborne como os dos outros participantes.
+  const bossDetail = worldBossCombat
+    ? (WORLD_BOSS_DETAILS.find((b) => b.id === worldBossCombat.bossId) ?? null)
+    : null;
+  const bossName = worldBossCombat
+    ? (BOSSES.find((b) => b.id === worldBossCombat.bossId)?.name ?? "World Boss")
+    : null;
+  const bossFighter =
+    bossDetail && bossName
+      ? { name: bossName, image: bossDetail.image ?? null }
+      : null;
+  const resolveFighter = (id: string) => {
+    if (id === BOSS_PARTICIPANT_ID) return bossFighter;
+    return characters[id] ?? combatEnemies[id] ?? null;
+  };
+
+  // Tokens do grid (combate normal e de boss usam o mesmo grid).
+  const arenaTokens: ArenaToken[] = [
+    ...new Set([...Object.keys(combatPositions), ...combatParticipants]),
+  ]
+    .map((id) => {
+      const fighter = resolveFighter(id);
+      if (!fighter) return null;
+      const isEnemy =
+        Boolean(combatEnemies[id]) || id === BOSS_PARTICIPANT_ID;
+      return {
+        id,
+        name: fighter.name,
+        label:
+          id === BOSS_PARTICIPANT_ID
+            ? "B"
+            : combatEnemies[id]
+              ? "E"
+              : combatNpcIds.includes(id)
+                ? "N"
+                : "P",
+        image: fighter.image ?? null,
+        isEnemy,
+        selected: movingParticipantId === id,
+        outOfRange: defenderId === id && outOfRange,
+        airborne: isAirborne(combatAirborne, id),
+        pos: positionOrDefault(id),
+      } satisfies ArenaToken;
+    })
+    .filter((t): t is ArenaToken => t !== null);
+
+  // Status do boss na arena (só no modo boss): está no ar? a quantas
+  // casas está o jogador mais próximo?
+  const bossAirborne =
+    worldBossCombat !== null &&
+    isAirborne(combatAirborne, BOSS_PARTICIPANT_ID);
+  const bossPos = combatPositions[BOSS_PARTICIPANT_ID] ?? null;
+  const bossNearestDist =
+    bossPos !== null
+      ? Math.min(
+          ...playerFighters.map((ch) =>
+            manhattan(positionOrDefault(ch.id), bossPos),
+          ),
+          Number.POSITIVE_INFINITY,
+        )
+      : null;
+  const bossNearest =
+    bossNearestDist !== null && Number.isFinite(bossNearestDist)
+      ? bossNearestDist
+      : null;
+
+  const canClickCells =
+    movingParticipantId !== null && canMoveHere(movingParticipantId);
 
   return (
     <div className="grid gap-4 pb-28 lg:grid-cols-[minmax(0,1fr)_320px]">
@@ -294,15 +560,28 @@ const nextTurn = usePlatis((s) => s.nextTurn);
                   16 colunas de largura · 12 linhas de altura
                 </p>
               </div>
-              <span className="text-[10px] text-muted">
-                {role === "mestre"
-                  ? movingParticipantId
-                    ? "Escolha uma direção"
-                    : "Selecione um participante"
-                  : ownName
-                    ? `Você move: ${ownName}`
-                    : "Você move só o seu personagem"}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] text-muted">
+                  {role === "mestre"
+                    ? movingParticipantId
+                      ? "Escolha uma direção"
+                      : "Selecione um participante"
+                    : ownName
+                      ? `Você move: ${ownName}`
+                      : "Você move só o seu personagem"}
+                </span>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  type="button"
+                  title="Alternar entre a vista inclinada em perspectiva (2.5D) e a vista de cima"
+                  onClick={() =>
+                    setArenaView(arenaView === "2.5d" ? "topo" : "2.5d")
+                  }
+                >
+                  Vista: {arenaView === "2.5d" ? "2.5D" : "de cima"}
+                </Button>
+              </div>
             </div>
 
             {usePlatis.getState().role === "mestre" && (
@@ -341,7 +620,7 @@ const nextTurn = usePlatis((s) => s.nextTurn);
             )}
             <div className="mt-2 flex max-h-20 flex-wrap gap-1 overflow-y-auto">
               {Object.entries(combatPositions).map(([id]) => {
-                const fighter = characters[id] ?? combatEnemies[id] ?? null;
+                const fighter = resolveFighter(id);
                 if (!fighter) return null;
                 const selected = movingParticipantId === id;
                 const movable = canMoveHere(id);
@@ -355,97 +634,32 @@ const nextTurn = usePlatis((s) => s.nextTurn);
                     title={movable ? undefined : "Só o Mestre move este participante — você move só o seu personagem"}
                     onClick={() => setMovingParticipantId(selected ? null : id)}
                   >
-                    {combatEnemies[id] ? "E" : combatNpcIds.includes(id) ? "N" : "P"} · {fighter.name}
+                    {id === BOSS_PARTICIPANT_ID ? "B" : combatEnemies[id] ? "E" : combatNpcIds.includes(id) ? "N" : "P"} · {fighter.name}
                   </Button>
                 );
               })}
             </div>
 
-            <div className="mx-auto mt-2 w-full max-w-[760px] overflow-hidden rounded-md border border-line">
-              <div
-                className="relative aspect-[4/3] w-full"
-                style={{ backgroundColor: "#171717" }}
-                onClick={(event) => {
-                  if (!movingParticipantId || !canMoveHere(movingParticipantId)) return;
-                  const rect = event.currentTarget.getBoundingClientRect();
-                  const x = Math.min(15, Math.floor(((event.clientX - rect.left) / rect.width) * 16));
-                  const y = Math.min(11, Math.floor(((event.clientY - rect.top) / rect.height) * 12));
-                  sendCombatMove(movingParticipantId, x, y);
-                }}
-              >
-                <img
-                  src={`/images/arenas/${selectedArena}`}
-                  alt=""
-                  className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover"
-                  draggable={false}
-                  onError={(event) => {
-                    console.error("Falha ao carregar arena:", event.currentTarget.src);
-                  }}
-                />
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 z-[1]"
-                  style={{
-                    backgroundImage:
-                      "linear-gradient(to right, rgba(220,220,220,0.18) 1px, transparent 1px), linear-gradient(to bottom, rgba(220,220,220,0.18) 1px, transparent 1px)",
-                    backgroundSize: "6.25% 8.333333%",
-                  }}
-                />
-                {/* Área de acerto e movimento: âmbar = alcance da skill (ou
-                    do ataque básico), vermelho = área de efeito ao redor do
-                    alvo, verde = casas que o participante selecionado pode
-                    andar neste turno. */}
-                {[...highlightByCell.entries()].map(([key, kind]) => {
-                  const [x, y] = key.split(",").map(Number);
-                  return (
-                    <div
-                      key={key}
-                      aria-hidden="true"
-                      className={`pointer-events-none absolute z-[2] ${kind === "area" ? "bg-red-500/45 ring-1 ring-red-400" : kind === "range" ? "bg-amber-400/25" : "bg-emerald-400/20"}`}
-                      style={{
-                        left: `${(x / 16) * 100}%`,
-                        top: `${(y / 12) * 100}%`,
-                        width: "6.25%",
-                        height: "8.333333%",
-                      }}
-                    />
-                  );
-                })}
-                {[...new Set([...Object.keys(combatPositions), ...combatParticipants])].map((id) => {
-                  const position = combatPositions[id] ?? {
-                    x: combatEnemies[id] ? 14 : 1,
-                    y: Math.min(11, 2 + combatParticipants.indexOf(id) * 2),
-                  };
-                  const fighter = characters[id] ?? combatEnemies[id] ?? null;
-                  if (!fighter) return null;
-                  const isEnemy = Boolean(combatEnemies[id]);
-                  const targetOutOfRange = defenderId === id && outOfRange;
-
-                  return (
-                    <div
-                      key={id}
-                      className={`absolute z-10 flex h-[8.333333%] w-[6.25%] -translate-x-1/2 -translate-y-1/2 items-center justify-center overflow-hidden rounded border-2 ${isEnemy ? "border-red-500 bg-red-950" : "border-sky-400 bg-sky-950"} ${movingParticipantId === id ? "ring-2 ring-yellow-300" : ""} ${targetOutOfRange ? "shadow-[0_0_0_3px_rgba(239,68,68,0.9)]" : ""}`}
-                      style={{
-                        left: `${((position.x + 0.5) / 16) * 100}%`,
-                        top: `${((position.y + 0.5) / 12) * 100}%`,
-                      }}
-                      title={fighter.name}
-                    >
-                      {fighter.image ? (
-                        <img src={fighter.image} alt={fighter.name} className="h-full w-full object-cover" draggable={false} />
-                      ) : (
-                        <span className="text-[10px] font-bold text-white">{isEnemy ? "E" : combatNpcIds.includes(id) ? "N" : "P"}</span>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
+            {/* O grid agora é o ArenaGrid: vista 2.5D (piso inclinado,
+                tokens voadores flutuando) ou de cima. O clique cai na
+                casa certa porque cada casa é um elemento próprio. */}
+            <ArenaGrid
+              arenaImage={selectedArena}
+              view={arenaView}
+              highlights={highlightByCell}
+              tokens={arenaTokens}
+              onCellClick={(x, y) => {
+                if (!movingParticipantId) return;
+                sendCombatMove(movingParticipantId, x, y);
+              }}
+              clickEnabled={canClickCells}
+            />
 
             <div className="mt-2 flex flex-wrap justify-center gap-x-3 gap-y-1 text-[10px] text-muted">
               <span><span className="text-amber-400">■</span> Alcance {previewSkill ? `de ${previewSkill.name}` : "do ataque básico"}</span>
               <span><span className="text-red-400">■</span> Área de acerto</span>
               <span><span className="text-emerald-400">■</span> Onde dá para andar</span>
+              <span>🪽 No ar (voando) — corpo a corpo não alcança</span>
             </div>
             {movingParticipantId && movingRemaining !== null && (
               <p className="mt-1 text-center text-[11px]">
@@ -454,9 +668,21 @@ const nextTurn = usePlatis((s) => s.nextTurn);
             )}
             {attacker && defender && defenderDist !== null && (
               <p className={`mt-1 text-center text-[11px] ${outOfRange ? "font-semibold text-red-400" : "text-muted"}`}>
-                {outOfRange
-                  ? `⚠ ${defender.name} está fora de alcance — ${defenderDist} casas (alcance ${previewInfo.range})`
-                  : `${defender.name} está a ${defenderDist} ${defenderDist === 1 ? "casa" : "casas"} (alcance ${previewInfo.range})`}
+                {blockedByAir
+                  ? `⚠ ${defender.name} está no ar — corpo a corpo não alcança (só skills à distância)`
+                  : outOfRange
+                    ? `⚠ ${defender.name} está fora de alcance — ${defenderDist} casas (alcance ${previewInfo.range})`
+                    : `${defender.name} está a ${defenderDist} ${defenderDist === 1 ? "casa" : "casas"} (alcance ${previewInfo.range})`}
+              </p>
+            )}
+            {combatMode === "world-boss" && worldBossCombat && bossName && (
+              <p className={`mt-1 text-center text-[11px] ${bossAirborne ? "font-semibold text-sky-300" : "text-muted"}`}>
+                {bossAirborne
+                  ? `🪽 ${bossName} está no ar — corpo a corpo não alcança (só skills à distância)`
+                  : `${bossName} está no chão`}
+                {bossNearest !== null
+                  ? ` · jogador mais próximo a ${bossNearest} ${bossNearest === 1 ? "casa" : "casas"}`
+                  : ""}
               </p>
             )}
             {previewSkill && previewSkillId && (
@@ -516,10 +742,14 @@ const nextTurn = usePlatis((s) => s.nextTurn);
               <span>P = Jogador</span>
               <span>N = NPC aliado</span>
               <span>E = Inimigo</span>
+              <span>B = World Boss</span>
             </div>
           </div>
         )}
 
+        {combatMode === "world-boss" && worldBossCombat && <WorldBossCombatPanel />}
+
+        {combatMode !== "world-boss" && (
         <div className="panel p-4">
           <h2 className="font-display text-2xl">Resolução D20</h2>
           <p className="text-xs text-muted">
@@ -731,6 +961,7 @@ const nextTurn = usePlatis((s) => s.nextTurn);
             </div>
           )}
         </div>
+        )}
 
         <div className="panel max-h-72 overflow-auto p-4">
           <div className="mb-2 flex items-center justify-between gap-2"><h3 className="font-display text-xl">Log</h3><Button size="sm" variant="outline" onClick={clearCombatLog} disabled={log.length === 0}>Limpar Log</Button></div>
@@ -748,7 +979,9 @@ const nextTurn = usePlatis((s) => s.nextTurn);
 
       <div className="space-y-3">
         {worldBossId && <WorldBossCard bossId={worldBossId} level={12} compact={false} />}
-        {attacker && !attackerEnemy && <CharacterCard character={attacker} compact />}
+        {combatMode !== "world-boss" && (
+          <>
+            {attacker && !attackerEnemy && <CharacterCard character={attacker} compact />}
         {attackerEnemy && (
           <div className="panel p-4">
             <p className="font-display text-xl">{attackerEnemy.name}</p>
@@ -772,6 +1005,8 @@ const nextTurn = usePlatis((s) => s.nextTurn);
             <p className="text-sm">MP: {defenderEnemy.current.mp} / {defenderEnemy.stats.mp}</p>
             <p className="text-sm">EST: {defenderEnemy.current.est} / {defenderEnemy.stats.est}</p>
           </div>
+        )}
+          </>
         )}
       </div>
     </div>
