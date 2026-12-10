@@ -26,7 +26,7 @@ export const aylesKit: CharacterKit = {
       duration: 0,
       cooldown: 2,
       description:
-        "Corte em área 8 quadrados à frente: dano = ATK + ATK MGC + 1d12 a todos os inimigos.",
+        "Corte em linha reta de 8 quadrados na direção escolhida (frente, lado ou trás, sem curva): dano = ATK + ATK MGC + 1d12 aos inimigos na linha. Atinge também inimigos voadores.",
     },
     {
       id: "ayles-aprimoramento-mortal",
@@ -88,14 +88,22 @@ export const aylesKit: CharacterKit = {
     const { attacker, enemyIds, applyStatus, damageEnemy, healAlly, log, rollDie, passiveState } = ctx;
 
     if (skillId === "ayles-corte-aereo") {
+      // Linha reta de 8 quadrados na direção escolhida (frente, lado ou
+      // trás, sem curva). O kit não enxerga posições nem direção no mapa,
+      // então o alvo escolhido é o primeiro inimigo da linha: o kit causa
+      // o dano nele e registra no log para o mestre aplicar o mesmo dano
+      // aos demais inimigos na linha.
+      const target = ctx.defenderId && enemyIds.includes(ctx.defenderId) ? ctx.defenderId : null;
+      if (!target) {
+        log(`${attacker.name}: Corte Aéreo — escolha a direção e um inimigo na linha como alvo`);
+        return;
+      }
       const stats = finalStats(attacker);
       const dado = rollDie(12);
       const dmg = Math.max(1, stats.atk + stats.atkMgc + dado);
-      for (const eid of enemyIds) {
-        damageEnemy(eid, dmg);
-      }
+      damageEnemy(target, dmg);
       log(
-        `${attacker.name}: Corte Aéreo — ${dmg} de dano em área (ATK ${stats.atk} + ATK MGC ${stats.atkMgc} + 1d12=${dado})`,
+        `${attacker.name}: Corte Aéreo — ${dmg} de dano na linha (ATK ${stats.atk} + ATK MGC ${stats.atkMgc} + 1d12=${dado}). Mestre: aplique ${dmg} aos demais inimigos na linha de 8 quadrados`,
       );
       return;
     }
