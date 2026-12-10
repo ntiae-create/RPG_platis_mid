@@ -12,7 +12,7 @@ export const aylesKit: CharacterKit = {
     id: "ayles-quebra-espectativa",
     name: "Quebra de Espectativa",
     description:
-      "Ao morrer, revive com 50% da vida (uma vez por batalha).",
+      "Ativa após o personagem ser derrotado: revive com 50% da vida (uma vez por batalha).",
   },
   skills: [
     {
@@ -22,11 +22,11 @@ export const aylesKit: CharacterKit = {
       affinity: "vento",
       cost: { hp: 0, mp: 3, est: 5 },
       target: "area",
-      range: 6,
+      range: 8,
       duration: 0,
       cooldown: 2,
       description:
-        "Corte em área na direção da espada: dano = ATK + ATK MGC + 1d12 a todos os inimigos.",
+        "Corte em área 8 quadrados à frente: dano = ATK + ATK MGC + 1d12 a todos os inimigos.",
     },
     {
       id: "ayles-aprimoramento-mortal",
@@ -37,9 +37,9 @@ export const aylesKit: CharacterKit = {
       target: "unico",
       range: 1,
       duration: 2,
-      cooldown: 3,
+      cooldown: 0,
       description:
-        "Sacrifica 2 HP: +2 ATK e +2 ATK MGC por 2 turnos (Fortalecimento).",
+        "Sacrifica 2 HP e aplica em si mesmo: +2 ATK e +2 ATK MGC por 2 turnos (Fortalecimento).",
     },
     {
       id: "ayles-folego-guerra",
