@@ -141,6 +141,15 @@ export const STATUS_EFFECTS: Record<string, StatusEffectDefinition> = {
     category: "debuff",
     description: "Dano/efeito de veneno por 2 turnos; em Tsuchigumo, recebe +1 turno se houver Fios de Seda.",
   },
+  corrosao: {
+    id: "corrosao",
+    name: "Corrosão",
+    stateName: "Corroído",
+    englishName: "Corrosion",
+    category: "debuff",
+    description: "-4 HP por turno durante 2 turnos. Não pode ser removida por limpeza de debuff.",
+    maxStacks: 1,
+  },
   combustion: {
     id: "combustion",
     name: "Combustão",

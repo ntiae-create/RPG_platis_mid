@@ -76,6 +76,11 @@ export {
   classArqueiroOnMiss,
   classAlquimistaOnHit,
   classCacadorOnHit,
+  combatSetHidden,
+  combatIsHidden,
+  classCacadorRastroReveals,
+  classCacadorRastroScan,
+  classCacadorCanSee,
   classPugilistaOnBasicHit,
   classPugilistaReset,
   classGuerreiroStanceMods,
@@ -89,7 +94,11 @@ export {
   classGladiadorSetAdversary,
   classGladiadorOnHit,
   classGladiadorStatMods,
+  classGladiadorCanSteal,
   classLanceiroStatMods,
+  LANCEIRO_SPEAR_RANGE,
+  classLanceiroOnEnemyMove,
+  classLanceiroConsumeDominio,
   classDruidaStatMods,
   classDruidaOnHit,
   classCryomanteOnHit,
@@ -101,6 +110,7 @@ export {
   classClerigoProtecaoDivina,
   classCavaleiroArmInvestida,
   classCavaleiroConsumeInvestida,
+  classCavaleiroInvestidaPush,
   classNecromanteOnKill,
   classBardoOnSupport,
   classBardoHarmoniaDamageMult,
@@ -116,6 +126,10 @@ export {
   classBruxoOnSkill,
   classRoninOnTurnStart,
   classRoninConsume,
+  classRoninVengeanceOnAllyDefeated,
+  classRoninVengeanceDamageMult,
+  classRoninVengeanceTarget,
+  classRoninVengeanceOnDefeated,
   classEspadachimOnTurn,
   classEspadachimCombatStart,
   classEspadachimDamageMult,
@@ -123,16 +137,30 @@ export {
   classRunomanteOnSkill,
   classRunomanteConsumeDeath,
   classDancarinoOnHit,
+  classDancarinoOnMove,
+  classDancarinoResetTurn,
+  classDancarinoDancaActive,
+  classDancarinoAgiBonus,
+  classDancarinoBlocksAgiEffect,
+  classDancarinoChain,
   classBatedorDamageMult,
   classCavaleiroCelesteCombatStart,
   classCavaleiroCelesteStatMods,
   classCavaleiroCelesteDamageTakenMult,
+  classCavaleiroCelesteIsAirborne,
+  classCavaleiroCelesteArmDescida,
+  classCavaleiroCelesteConsumeDescida,
+  classCavaleiroCelesteLandDescida,
+  classCavaleiroCelesteResetTurn,
   classElementalistaOnSkill,
   classDomadorShareDamage,
   classDomadorSetBond,
   classDomadorStatMods,
   classCronomanteTryRewind,
   classAlquimistaSombrioOnSkill,
+  classAlquimistaSombrioProfanaMods,
+  classAlquimistaSombrioOnPoison,
+  classAlquimistaSombrioCorrosaoOnHit,
   classMarioneteShareToLinked,
   classMarioneteSetLink,
   classArmadilheiroTrigger,
@@ -151,7 +179,7 @@ import type { Character } from "@/data/types";
 import type { PassiveCombatState, PassiveVisual } from "./types";
 import { RACE_BY_ID } from "@/data/races";
 import { CLASS_BY_ID } from "@/data/classes";
-import { classBerserkAtkBonus, classFeiticeiroAtkMgcFromState, classBufaoAgiBonus } from "./class-rules";
+import { classBerserkAtkBonus, classFeiticeiroAtkMgcFromState, classBufaoAgiBonus, classAlquimistaSombrioProfanaMods } from "./class-rules";
 
 export function listPassiveVisuals(
   ch: Character,
@@ -236,6 +264,17 @@ export function listPassiveVisuals(
         origin: "class",
         active: b.bonus > 0,
         detail: b.bonus > 0 ? `ATIVA · ATK +${b.bonus}` : "Inativa · ganha ATK conforme HP perdido",
+      });
+    } else if (cls.id === "alquimista-sombrio") {
+      const p = classAlquimistaSombrioProfanaMods(ch, maxHp);
+      visuals.push({
+        id: "class:alquimista-sombrio:profana",
+        name: "Alquimia Profana",
+        origin: "class",
+        active: p.active,
+        detail: p.active
+          ? "ATIVA · +3 ATK MGC · +3 INT (HP ≤ 20%)"
+          : "Inativa · ativa com HP ≤ 20% · Corrosão Profana ao envenenar",
       });
     } else if (cls.id === "feiticeiro") {
       const stacks = classFeiticeiroAtkMgcFromState(state, ch.id, ch.classId);

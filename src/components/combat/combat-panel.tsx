@@ -8,7 +8,7 @@ import { BOSSES, WORLD_BOSS_DETAILS } from "@/data/world";
 import type { Character, CombatEnemy } from "@/data/types";
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { PassiveIndicators } from "./passive-indicators";
-import { listPassiveVisuals } from "@/lib/passives";
+import { listPassiveVisuals, combatIsHidden, classCacadorRastroReveals } from "@/lib/passives";
 import { finalStats } from "@/lib/stats";
 import {
   RITA_SUMMON_MAX_PER_DAY,
@@ -47,6 +47,10 @@ type ArenaToken = {
   selected: boolean;
   outOfRange: boolean;
   airborne: boolean;
+  /** Escondido (estado mínimo) — selo só para o mestre. */
+  hidden: boolean;
+  /** Revelado pelo Rastro de Sangue — selo só na tela do Caçador. */
+  rastro: boolean;
   pos: ArenaPos;
 };
 
@@ -234,6 +238,22 @@ function ArenaGrid({
                     🪽 AR
                   </span>
                 )}
+                {token.hidden && (
+                  <span
+                    className="absolute -bottom-2 -right-2 z-20 flex items-center gap-0.5 rounded-full bg-zinc-950/90 px-1 py-px text-[8px] font-bold text-zinc-200 ring-1 ring-zinc-400"
+                    aria-label="Escondido"
+                  >
+                    ESCONDIDO
+                  </span>
+                )}
+                {token.rastro && (
+                  <span
+                    className="absolute -bottom-2 -right-2 z-20 flex items-center gap-0.5 rounded-full bg-red-950/90 px-1 py-px text-[8px] font-bold text-red-200 ring-1 ring-red-400"
+                    aria-label="Rastro de Sangue"
+                  >
+                    🩸 RASTRO
+                  </span>
+                )}
               </div>
             </div>
           ))}
@@ -279,7 +299,9 @@ export function CombatPanel() {
   const setWarriorStance = usePlatis((s) => s.setWarriorStance);
   const armCavaleiroInvestida = usePlatis((s) => s.armCavaleiroInvestida);
   const meditateMonge = usePlatis((s) => s.meditateMonge);
+  const descidaCelestial = usePlatis((s) => s.descidaCelestial);
   const setGladiadorAdversary = usePlatis((s) => s.setGladiadorAdversary);
+  const setCombatHidden = usePlatis((s) => s.setCombatHidden);
   const setArtificeProject = usePlatis((s) => s.setArtificeProject);
   const tryCronomanteRewind = usePlatis((s) => s.tryCronomanteRewind);
   const setPaladinoOath = usePlatis((s) => s.setPaladinoOath);
@@ -539,6 +561,22 @@ const nextTurn = usePlatis((s) => s.nextTurn);
     .map((id) => {
       const fighter = resolveFighter(id);
       if (!fighter) return null;
+      // Escondido mínimo + Rastro de Sangue do Caçador: o token (a
+      // localização) some para os jogadores; o mestre vê com selo
+      // ESCONDIDO e o Caçador — só ele, decisão do Jota — vê com
+      // selo RASTRO quando o escondido está a ≤50% de HP. Aliados
+      // não veem nada (sistema completo é o Batedor).
+      const hidden = combatIsHidden(combatPassiveState, id);
+      const ownChar = ownId ? characters[ownId] ?? null : null;
+      const hp = characters[id]?.current.hp ?? combatEnemies[id]?.current.hp ?? 0;
+      const maxHp = characters[id]
+        ? finalStats(characters[id]).hp
+        : combatEnemies[id]?.stats.hp ?? 0;
+      const rastro = Boolean(
+        hidden && ownChar &&
+        classCacadorRastroReveals(combatPassiveState, ownChar, id, hp, maxHp),
+      );
+      if (hidden && role !== "mestre" && !rastro) return null;
       const isEnemy =
         Boolean(combatEnemies[id]) || id === BOSS_PARTICIPANT_ID;
       return {
@@ -557,6 +595,8 @@ const nextTurn = usePlatis((s) => s.nextTurn);
         selected: movingParticipantId === id,
         outOfRange: defenderId === id && outOfRange,
         airborne: isAirborne(combatAirborne, id),
+        hidden: hidden && role === "mestre",
+        rastro: rastro && role !== "mestre",
         pos: positionOrDefault(id),
       } satisfies ArenaToken;
     })
@@ -921,9 +961,38 @@ const nextTurn = usePlatis((s) => s.nextTurn);
                 Meditar (adiar turno)
               </Button>
             )}
+            {attacker && "classId" in attacker && attacker.classId === "cavaleiro-celeste" && (() => {
+              const celAr = combatPassiveState.entries.find(
+                (e) => e.characterId === attacker.id && e.id === "class:celeste:ar",
+              );
+              const celDescida = combatPassiveState.entries.find(
+                (e) => e.characterId === attacker.id && e.id === "class:celeste:descida",
+              );
+              const celAereo = celAr?.meta?.aereo === true;
+              const celUsou = celDescida?.meta?.used === true;
+              return (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  type="button"
+                  disabled={!combatActive || !defender || !celAereo || celUsou}
+                  title={celAereo
+                    ? "Ação livre 1x por turno enquanto aéreo: ataque com +30% de dano e pousa no chão, sem gastar a ação do turno"
+                    : "No chão: a Descida Celestial exige estar no ar"}
+                  onClick={() => descidaCelestial(attacker.id)}
+                >
+                  Descida Celestial (+30%, ação livre){celAereo ? "" : " — no chão"}
+                </Button>
+              );
+            })()}
             {attacker && "classId" in attacker && attacker.classId === "gladiador" && defender && (
               <Button size="sm" variant="secondary" type="button" disabled={!combatActive} onClick={() => setGladiadorAdversary(attacker.id, defender.id)}>
                 Marcar Adversário
+              </Button>
+            )}
+            {role === "mestre" && defender && (
+              <Button size="sm" variant="secondary" type="button" disabled={!combatActive} title="Estado escondido mínimo: some do grid dos jogadores; Caçador vê pelo Rastro de Sangue a ≤50% de HP (só ele)" onClick={() => setCombatHidden(defender.id, !combatIsHidden(combatPassiveState, defender.id))}>
+                {combatIsHidden(combatPassiveState, defender.id) ? "Revelar defensor" : "Esconder defensor"}
               </Button>
             )}
             {attacker && "classId" in attacker && attacker.classId === "artifice" && (

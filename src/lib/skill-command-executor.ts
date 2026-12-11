@@ -18,7 +18,7 @@ export type PercentSemantics = "intensity" | "proportion" | "apply" | "none";
 export const DEFAULT_PERCENT: Record<string, number> = {
   heal: 50, recovery: 25, regeneration: 20, lifesteal: 25,
   bleeding: 100, poison: 100, burn: 100, freeze: 100, cold: 100, slow: 100,
-  blind: 100, weakness: 100, stun: 100, immobilize: 100, cancel: 100, clean: 100,
+  blind: 100, weakness: 100, stun: 100, immobilize: 100, cancel: 100, clean: 100, corrosao: 100,
   explosion: 100, wet: 100, infect: 100, silk_thread: 100, strengthening: 100,
   defender: 100, agile: 100, atk: 100, atk_mgc: 100, def: 100, res: 100, int: 100, agi: 100,
 };
@@ -28,7 +28,7 @@ export const PERCENT_SEMANTICS: Record<string, PercentSemantics> = {
   bleeding: "intensity", poison: "intensity", burn: "intensity", explosion: "intensity",
   freeze: "apply", cold: "apply", slow: "apply", blind: "apply", weakness: "apply",
   stun: "apply", immobilize: "apply", wet: "apply", infect: "apply", silk_thread: "apply",
-  cancel: "none", clean: "none",
+  cancel: "none", clean: "none", corrosao: "apply",
   strengthening: "intensity", defender: "intensity", agile: "intensity",
   atk: "intensity", atk_mgc: "intensity", def: "intensity", res: "intensity", int: "intensity", agi: "intensity",
 };
@@ -109,7 +109,7 @@ function resolveDuration(cmd: ParsedSkillCommand): number | null {
   if (raw !== undefined) { const n = Number(raw); if (Number.isFinite(n) && n >= 0) return n; }
   const defaults: Record<string, number | null> = {
     bleeding: 2, stun: 1, freeze: 1, cold: 2, slow: 2, infect: 1, burn: 3, blind: 1,
-    weakness: 2, cancel: 1, silk_thread: null, immobilize: 1, poison: 2, explosion: null,
+    weakness: 2, cancel: 1, silk_thread: null, immobilize: 1, poison: 2, corrosao: 2, explosion: null,
     wet: 2, atk: 2, atk_mgc: 2, def: 2, res: 2, int: 2, agi: 2, strengthening: 2,
     defender: 2, agile: 2, heal: null, recovery: 2, lifesteal: null, regeneration: 2, clean: 1,
   };
@@ -179,7 +179,8 @@ function executeSingleCommand(cmd: ParsedSkillCommand, ctx: ExecuteContext, effe
       break;
     }
     case "clean": {
-      for (const d of Object.values(STATUS_EFFECTS).filter((x) => x.category === "debuff")) {
+      // Corrosão Profana: a Corrosão NÃO sai na limpeza de debuff.
+      for (const d of Object.values(STATUS_EFFECTS).filter((x) => x.category === "debuff" && x.id !== "corrosao")) {
         nextEffects = removeStatusEffect(nextEffects, d.id, targetId, 99);
       }
       nextEffects = addStatusEffect(nextEffects, "clean", targetId, { sourceId, stacks: 1, duration: duration ?? 1 });

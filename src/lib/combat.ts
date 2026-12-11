@@ -39,20 +39,27 @@ import {
   classDruidaStatMods,
   classDruidaOnHit,
   classLanceiroStatMods,
+  classLanceiroConsumeDominio,
   classGladiadorStatMods,
   classGladiadorOnHit,
   classDuelistaOnHit,
   classMongeOnHit,
   classMongeConsumeMeditacao,
   classAlquimistaSombrioOnSkill,
+  classAlquimistaSombrioProfanaMods,
+  classAlquimistaSombrioCorrosaoOnHit,
   classElementalistaOnSkill,
   classBruxoOnSkill,
   classIlusionistaOnHit,
   classDancarinoOnHit,
+  classDancarinoAgiBonus,
+  classDancarinoChain,
   classXamaOnHit,
   classEspadachimDamageMult,
   classRoninConsume,
+  classRoninVengeanceDamageMult,
   classCavaleiroCelesteDamageTakenMult,
+  classCavaleiroCelesteConsumeDescida,
   classAlquimistaOnHit,
   classCavaleiroCelesteStatMods,
   classGuerreiroStanceMods,
@@ -83,11 +90,16 @@ export type CombatResolution = {
   applyPoison?: boolean;
   applyStun?: boolean;
   applyFreeze?: boolean;
+  /** Alquimista Sombrio — Corrosão Profana: este acerto consome 1 da contagem armada pelo veneno; a loja aplica o efeito `corrosao` (2 turnos, −4 HP/turno, não sai na limpeza) no defensor. */
+  applyCorrosao?: boolean;
+  corrosaoSourceId?: string;
   /** Mago: efeito visual do Octagrama (só o da afinidade do próprio Mago), registrado pela loja no log visível. Sem duração, sem debuff. */
   magoVisualEffects?: string[];
   restoreMp?: boolean;
   /** Druida: a Comunhão Natural disparou (3 stacks de Natureza) — a loja consome: cura 10% do HP máx + 10% do MP máx e +2 INT por 2 turnos. */
   druidaComunhao?: boolean;
+  /** Cavaleiro: a Investida foi consumida neste acerto — a loja empurra o alvo 1 casa para longe e, se houver outro inimigo na casa de destino, aplica collisionDamage (20% do ATK) a ambos. Obstáculo não conta como colisão (decisão do Jota, 11/12/2026). */
+  cavaleiroInvestida?: { collisionDamage: number };
   notes: string[];
   log: CombatLogEntry[];
   passiveState?: PassiveCombatState;
@@ -187,7 +199,7 @@ export function resolveEnemyAttack(opts: {
   const defenderRoll = opts.defenderRoll ?? rollDie(20);
   const aBase = "raceId" in opts.attacker ? finalStats(opts.attacker as Character) : opts.attacker.stats;
   const dBase = "raceId" in opts.defender ? finalStats(opts.defender as Character) : opts.defender.stats;
-  const aStats = applyCombatStatusStats(aBase, opts.attacker.id, opts.statusEffects);
+  let aStats = applyCombatStatusStats(aBase, opts.attacker.id, opts.statusEffects);
   let dStats = applyCombatStatusStats(dBase, opts.defender.id, opts.statusEffects);
   // Guerreiro: +2 DEF da postura defensiva vale quando ele é atacado (o
   // agregador de ataque só cobre o atacante; o DEF alimenta o desempate).
@@ -195,7 +207,44 @@ export function resolveEnemyAttack(opts: {
     dStats = applyStatMods(dStats, classDefenderStatMods(passiveState, opts.defender));
   }
 
+  // Dançarino — Passo de Dança (PvE): +2 AGI por ataque após mover no
+  // turno (+2 AGI da Dança ativa). O agregador de mods do atacante
+  // (classAttackerStatMods) não roda neste resolver (gap pré-existente de
+  // todos os mods de classe do atacante no PvE, documentado no Monge) —
+  // o gancho aqui é só do Dançarino, sem tocar nas outras classes.
+  if ("raceId" in opts.attacker) {
+    const danAgi = classDancarinoAgiBonus(passiveState, opts.attacker);
+    if (danAgi) {
+      aStats = applyStatMods(aStats, { agi: danAgi });
+      notes.push(`Dança: AGI +${danAgi}`);
+    }
+  }
 
+  // Cavaleiro Celeste — Ascensão (PvE): +2 AGI enquanto aéreo. Mesmo
+  // padrão do gancho do Dançarino acima (o agregador de mods do
+  // atacante não roda neste resolver — gap pré-existente). Só vale
+  // para atacante personagem ("raceId"); inimigos não têm classe.
+  if ("raceId" in opts.attacker) {
+    const celMods = classCavaleiroCelesteStatMods(passiveState, opts.attacker);
+    if (celMods.agi) {
+      aStats = applyStatMods(aStats, { agi: celMods.agi });
+      notes.push(`Ascensão: AGI +${celMods.agi}`);
+    }
+  }
+
+
+
+  // Alquimista Sombrio — Alquimia Profana (PvE): +3 ATK MGC e +3 INT
+  // com HP ≤ 20%. Mesmo padrão dos ganchos do Dançarino/Celeste acima
+  // (o agregador de mods do atacante não roda neste resolver). Só vale
+  // para atacante personagem ("raceId"); aStats.hp é o HP máximo.
+  if ("raceId" in opts.attacker) {
+    const profana = classAlquimistaSombrioProfanaMods(opts.attacker, aStats.hp);
+    if (profana.active) {
+      aStats = applyStatMods(aStats, { atkMgc: profana.atkMgc, int: profana.int });
+      if (profana.note) notes.push(profana.note);
+    }
+  }
 
   logs.push(
     log(
@@ -237,6 +286,15 @@ export function resolveEnemyAttack(opts: {
   const damageDie = hit ? rollDie(sides) : 0;
   let damage = hit ? Math.round(damageDie * mult) : 0;
   const counterAvailable = defenderRoll >= 17 && defenderRoll > attackerRoll;
+
+  // Cavaleiro Celeste — Ascensão (PvE): −30% de dano corpo a corpo
+  // recebido enquanto aéreo. Não existia neste resolver — contra
+  // inimigos o Celeste aéreo tomava o dano cheio. Mesmo gancho do PvP.
+  // Só vale para defensor personagem ("raceId").
+  if (hit && damage > 0 && "raceId" in opts.defender) {
+    const celT = classCavaleiroCelesteDamageTakenMult(passiveState, opts.defender, opts.kind);
+    if (celT !== 1) { damage = Math.round(damage * celT); notes.push("Celeste: -30% corpo a corpo"); }
+  }
 
   // Tank — Muralha: primeiro gancho de classe no PvE. Quanto menos HP, menos
   // dano recebido (tier pelo HP atual do defensor antes do dano; dStats.hp é
@@ -293,6 +351,97 @@ export function resolveEnemyAttack(opts: {
     if (dr.comunhao) druidaComunhao = true;
   }
 
+  // Dançarino — Dança da Morte (PvE): o rastreio de alvos e o +30% de dano
+  // físico não existiam neste resolver — no PvE a Dança nunca ativava.
+  // Mesmo gancho do PvP. Só vale para atacante personagem ("raceId");
+  // inimigos não têm classe.
+  if (hit && "raceId" in opts.attacker) {
+    const da = classDancarinoOnHit(passiveState, opts.attacker, opts.defender.id, opts.kind);
+    if (da.mult !== 1) damage = Math.round(damage * da.mult);
+    if (da.note) notes.push(da.note);
+  }
+
+  // Dançarino — encadeamento (PvE): mesmo gancho do PvP. Após acertar
+  // tendo se movido no turno, o próximo golpe pode ser desferido
+  // imediatamente (o motor já permite; o encadeamento é anunciado no log
+  // visível e o golpe encadeado carrega o +2 AGI do Passo de Dança).
+  // Só dispara 1x por turno. Só vale para atacante personagem.
+  if (hit && "raceId" in opts.attacker) {
+    const dc = classDancarinoChain(passiveState, opts.attacker);
+    if (dc.note) { notes.push(dc.note); logs.push(log("passive", `${opts.attacker.name}: ${dc.note}`)); }
+  }
+
+  // Cavaleiro — Investida Montada (PvE): o consumo (+50%) não existia neste
+  // resolver — no PvE a Investida armada nunca disparava. Mesmo gancho do
+  // PvP. O empurrão/colisão vai no resultado para a loja resolver no grid
+  // (posições vivem na loja). Só vale para atacante personagem ("raceId");
+  // inimigos não têm classe.
+  let cavaleiroInvestida: { collisionDamage: number } | undefined;
+  if (hit && "raceId" in opts.attacker) {
+    const inv = classCavaleiroConsumeInvestida(passiveState, opts.attacker, aStats.atk);
+    if (inv.mult !== 1) {
+      damage = Math.round(damage * inv.mult);
+      if (inv.note) notes.push(inv.note);
+      cavaleiroInvestida = { collisionDamage: inv.collisionDamage };
+    }
+  }
+
+  // Cavaleiro Celeste — Descida Celestial (PvE): +30% de dano e pousa
+  // no chão (perde o +2 AGI e o −30% corpo a corpo). Ação livre 1x por
+  // turno enquanto aéreo (decisão do Jota, 11/12/2026) — quem arma e
+  // rola o ataque é a loja (descidaCelestial); aqui só consome no
+  // acerto, mesmo padrão da Investida. Erro também pousa (loja).
+  if (hit && "raceId" in opts.attacker) {
+    const desc = classCavaleiroCelesteConsumeDescida(passiveState, opts.attacker);
+    if (desc.mult !== 1) {
+      damage = Math.round(damage * desc.mult);
+      if (desc.note) { notes.push(desc.note); logs.push(log("passive", `${opts.attacker.name}: ${desc.note}`)); }
+    }
+  }
+
+  // Lanceiro — Domínio da Lança (PvE): +50% no próximo ataque depois
+  // que um inimigo entrou ou saiu do alcance da lança (2 casas,
+  // Manhattan — decisão do Jota, 11/12/2026). Quem arma é o movimento
+  // do inimigo na loja (moveCombatParticipant); aqui só consome no
+  // acerto, mesmo padrão da Investida. Erro não consome. Só vale para
+  // atacante personagem ("raceId"); inimigos não têm classe.
+  if (hit && "raceId" in opts.attacker) {
+    const dom = classLanceiroConsumeDominio(passiveState, opts.attacker);
+    if (dom.mult !== 1) {
+      damage = Math.round(damage * dom.mult);
+      if (dom.note) { notes.push(dom.note); logs.push(log("passive", `${opts.attacker.name}: ${dom.note}`)); }
+    }
+  }
+
+  // Gladiador — Arena Sangrenta (PvE): +20% de dano contra o
+  // Adversário. Mesmo gancho do PvP — antes o +20% só valia no
+  // resolveAttack, então contra inimigo (o caso normal da Arena) ele
+  // nunca entrava. Só vale para atacante personagem ("raceId");
+  // inimigos não têm classe. O roubo do efeito positivo de outro
+  // inimigo (decisão do Jota, 11/12/2026) é da loja, em
+  // applyCombatStatusEffect.
+  if (hit && "raceId" in opts.attacker) {
+    const gl = classGladiadorOnHit(passiveState, opts.attacker, opts.defender.id);
+    if (gl.mult && gl.mult !== 1) {
+      damage = Math.round(damage * gl.mult);
+      if (gl.note) { notes.push(gl.note); logs.push(log("passive", `${opts.attacker.name}: ${gl.note}`)); }
+    }
+  }
+
+  // Ronin — Vingança dos 47 (PvE): +25% de dano contra o inimigo
+  // responsável pela queda de um aliado (quem deu o golpe final —
+  // decisão do Jota, 11/12/2026; a marca é posta pela loja no bloco
+  // de abate e limpa quando o responsável é derrotado). Mesmo gancho
+  // do PvP. Só vale para atacante personagem ("raceId"); inimigos não
+  // têm classe. Não consome: vale em todo acerto contra ele.
+  if (hit && "raceId" in opts.attacker) {
+    const vg = classRoninVengeanceDamageMult(passiveState, opts.attacker, opts.defender.id);
+    if (vg.mult !== 1) {
+      damage = Math.round(damage * vg.mult);
+      if (vg.note) { notes.push(vg.note); logs.push(log("passive", `${opts.attacker.name}: ${vg.note}`)); }
+    }
+  }
+
   // Runomante — Efeito da Morte (PvE): mesmo gancho do PvP. Aditivo, depois
   // da redução do Tank, então a redução não vale sobre essa parcela. Só vale
   // para atacante personagem ("raceId"); inimigos não têm classe.
@@ -346,6 +495,21 @@ export function resolveEnemyAttack(opts: {
     }
   }
 
+  // Alquimista Sombrio — Corrosão Profana (PvE): ataque bem-sucedido
+  // contra alvo envenenado por ele consome 1 da contagem (2) e a loja
+  // aplica a Corrosão. Vale para qualquer atacante; erro não consome.
+  let applyCorrosao = false;
+  let corrosaoSourceId: string | undefined;
+  if (hit) {
+    const cor = classAlquimistaSombrioCorrosaoOnHit(passiveState, opts.defender.id);
+    if (cor.applyCorrosao) {
+      applyCorrosao = true;
+      corrosaoSourceId = cor.sourceId;
+      notes.push(...cor.notes);
+      logs.push(log("passive", `${opts.defender.name}: ${cor.notes.join(" · ")}`));
+    }
+  }
+
   if (hit) {
     logs.push(
       log(mult > 1 ? "crit" : "hit", `${opts.attacker.name} acerta ${opts.defender.name} por ${damage} de dano.`),
@@ -366,9 +530,12 @@ export function resolveEnemyAttack(opts: {
     stun: false,
     applyBlind: false,
     applyFreeze,
+    applyCorrosao,
+    corrosaoSourceId,
     magoVisualEffects,
     restoreMp,
     druidaComunhao,
+    cavaleiroInvestida,
     notes,
     log: logs,
     passiveState,
@@ -435,6 +602,7 @@ export function resolveAttack(opts: {
   if (classMods.atk) notes.push(`Classe: ATK +${classMods.atk}`);
   if (classMods.atkMgc) notes.push(`Classe: ATK MGC +${classMods.atkMgc}`);
   if (classMods.agi) notes.push(`Classe: AGI +${classMods.agi}`);
+  if (classMods.int) notes.push(`Classe: INT +${classMods.int}`);
   if (atkMods.atk) notes.push(`${aRace?.passive.name}: ATK ${atkMods.atk > 0 ? "+" : ""}${atkMods.atk}`);
   if (atkMods.agi) notes.push(`${aRace?.passive.name}: AGI ${atkMods.agi > 0 ? "+" : ""}${atkMods.agi}`);
   if (opts.attacker.raceId === "oni" && (defMods.def ?? 0) < 0) {
@@ -548,6 +716,9 @@ export function resolveAttack(opts: {
   let magoVisualEffects: string[] | undefined;
   let restoreMp = false;
   let druidaComunhao = false;
+  let cavaleiroInvestida: { collisionDamage: number } | undefined;
+  let applyCorrosao = false;
+  let corrosaoSourceId: string | undefined;
 
   if (hit) {
     if (opts.skill && (opts.skill.type === "ataque" || opts.skill.type === "ataque-magico")) {
@@ -757,14 +928,60 @@ export function resolveAttack(opts: {
           if (dr.comunhao) druidaComunhao = true;
         }
         {
-          const inv = classCavaleiroConsumeInvestida(passiveState, opts.attacker);
-          if (inv.mult !== 1) { damage = Math.round(damage * inv.mult); if (inv.note) notes.push(inv.note); }
+          // Cavaleiro — Investida Montada: +50% e o empurrão/colisão vai
+          // no resultado para a loja resolver no grid (posições vivem na
+          // loja). Empurrão pra longe; obstáculo não conta como colisão,
+          // só outro inimigo na casa de destino (decisão do Jota,
+          // 11/12/2026).
+          const inv = classCavaleiroConsumeInvestida(passiveState, opts.attacker, aStats.atk);
+          if (inv.mult !== 1) {
+            damage = Math.round(damage * inv.mult);
+            if (inv.note) notes.push(inv.note);
+            cavaleiroInvestida = { collisionDamage: inv.collisionDamage };
+          }
+        }
+        {
+          // Cavaleiro Celeste — Descida Celestial: +30% de dano e pousa
+          // no chão (perde o +2 AGI e o −30% corpo a corpo). Ação livre
+          // 1x por turno enquanto aéreo (decisão do Jota, 11/12/2026) —
+          // quem arma e rola o ataque é a loja (descidaCelestial);
+          // aqui só consome no acerto, mesmo padrão da Investida.
+          // Erro também pousa (loja, depois da rolagem).
+          const desc = classCavaleiroCelesteConsumeDescida(passiveState, opts.attacker);
+          if (desc.mult !== 1) {
+            damage = Math.round(damage * desc.mult);
+            if (desc.note) { notes.push(desc.note); logs.push(log("passive", `${opts.attacker.name}: ${desc.note}`)); }
+          }
         }
 
 
         {
+          // Lanceiro — Domínio da Lança: +50% no próximo ataque depois
+          // que um inimigo entrou ou saiu do alcance da lança (2 casas,
+          // Manhattan — decisão do Jota, 11/12/2026). Quem arma é o
+          // movimento do inimigo na loja (moveCombatParticipant); aqui
+          // só consome no acerto, mesmo padrão da Investida. Erro não
+          // consome (este bloco só roda quando hit).
+          const dom = classLanceiroConsumeDominio(passiveState, opts.attacker);
+          if (dom.mult !== 1) {
+            damage = Math.round(damage * dom.mult);
+            if (dom.note) { notes.push(dom.note); logs.push(log("passive", `${opts.attacker.name}: ${dom.note}`)); }
+          }
+        }
+
+        {
           const rn = classRoninConsume(passiveState, opts.attacker, dStats.hp>0?opts.defender.current.hp/dStats.hp:1);
           if (rn.mult!==1) { damage=Math.round(damage*rn.mult); if(rn.note) notes.push(rn.note); }
+        }
+        {
+          // Ronin — Vingança dos 47: +25% de dano contra o responsável
+          // pela queda de um aliado (quem deu o golpe final — decisão
+          // do Jota, 11/12/2026; marca posta pela loja no bloco de
+          // abate, limpa quando o responsável é derrotado). Não
+          // consome e acumula multiplicativamente com a Postura de
+          // Espera acima quando os dois valem no mesmo golpe.
+          const vg = classRoninVengeanceDamageMult(passiveState, opts.attacker, opts.defender.id);
+          if (vg.mult!==1) { damage=Math.round(damage*vg.mult); if(vg.note) notes.push(vg.note); }
         }
         {
           const es = classEspadachimDamageMult(passiveState, opts.attacker, opts.kind);
@@ -793,8 +1010,34 @@ export function resolveAttack(opts: {
           if (da.note) notes.push(da.note);
         }
         {
+          // Dançarino — encadeamento (decisão do Jota, 11/12/2026): após
+          // acertar tendo se movido no turno, o próximo golpe pode ser
+          // desferido imediatamente. O motor não tem limite de 1
+          // ataque/turno e atacar nunca trava o movimento — o
+          // encadeamento é o próximo golpe com o +2 AGI do Passo de Dança,
+          // anunciado no log visível (res.log); a nota também vai para
+          // res.notes. Só dispara 1x por turno (flag `chained` no corpo).
+          const dc = classDancarinoChain(passiveState, opts.attacker);
+          if (dc.note) { notes.push(dc.note); logs.push(log("passive", `${opts.attacker.name}: ${dc.note}`)); }
+        }
+        {
           const il = classIlusionistaOnHit(passiveState, opts.attacker, opts.defender.id);
           if (il.note) notes.push(il.note);
+        }
+        {
+          // Alquimista Sombrio — Corrosão Profana: ataque bem-sucedido
+          // contra alvo envenenado por ele consome 1 da contagem (2) e
+          // a loja aplica a Corrosão. Vale para qualquer atacante (a
+          // descrição diz "ataques contra ele"); erro não consome. O
+          // golpe que envenena não consome: a arma acontece depois, na
+          // loja, ao aplicar o veneno da skill.
+          const cor = classAlquimistaSombrioCorrosaoOnHit(passiveState, opts.defender.id);
+          if (cor.applyCorrosao) {
+            applyCorrosao = true;
+            corrosaoSourceId = cor.sourceId;
+            notes.push(...cor.notes);
+            logs.push(log("passive", `${opts.defender.name}: ${cor.notes.join(" · ")}`));
+          }
         }
 
                 const cac = classCacadorOnHit(passiveState, opts.attacker, opts.defender.id);
@@ -871,9 +1114,12 @@ export function resolveAttack(opts: {
     applyPoison,
     applyStun,
     applyFreeze,
+    applyCorrosao,
+    corrosaoSourceId,
     magoVisualEffects,
     restoreMp,
     druidaComunhao,
+    cavaleiroInvestida,
     notes,
     log: logs,
     passiveState,

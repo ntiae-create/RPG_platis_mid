@@ -128,6 +128,8 @@ import {
 import { createCharacter, finalStats, makeEmptySkills, skillSlots } from "./stats";
 import { applyDamage, resolveAttack, resolveEnemyAttack, type CombatKind } from "./combat";
 import {
+  ARENA_COLS,
+  ARENA_ROWS,
   BOSS_PARTICIPANT_ID,
   MOVE_PER_TURN,
   canMoveParticipant,
@@ -142,18 +144,28 @@ import {
   classCronomanteTryRewind,
   classArtificeSetProject,
   classGladiadorSetAdversary,
+  classGladiadorCanSteal,
+  combatSetHidden,
+  classCacadorRastroScan,
   classCavaleiroArmInvestida,
+  classCavaleiroInvestidaPush,
   classMarioneteShareToLinked,
   classDomadorShareDamage,
   classPaladinoShareDamage,
   classFeiticeiroOnSkill,
   classRoninOnTurnStart,
+  classRoninVengeanceOnAllyDefeated,
+  classRoninVengeanceOnDefeated,
   classEspadachimOnTurn,
   classEspadachimCombatStart,
   classCavaleiroCelesteCombatStart,
+  classCavaleiroCelesteArmDescida,
+  classCavaleiroCelesteLandDescida,
+  classCavaleiroCelesteResetTurn,
   classOraculoCombatStart,
   classElementalistaOnSkill,
   classAlquimistaSombrioOnSkill,
+  classAlquimistaSombrioOnPoison,
   classRunomanteOnSkill,
   classMongeArmMeditacao,
   classBruxoOnSkill,
@@ -166,6 +178,10 @@ import {
   classPugilistaReset,
   classMagoOnSkill,
   classBufaoOnTurn,
+  classDancarinoOnMove,
+  classLanceiroOnEnemyMove,
+  classDancarinoResetTurn,
+  classDancarinoBlocksAgiEffect,
   raceAfterDamageTaken,
   raceHealReceivedMult,
   raceTurnStartHeal,
@@ -206,6 +222,39 @@ import {
 } from "./passives";
 import { xpToNextLevel } from "@/data/progression";
 import { uid } from "./utils";
+
+/**
+ * Caçador — Rastro de Sangue (11/12/2026): varre os escondidos para
+ * cada Caçador vivo em combate e grava o registro SÓ no estado dele
+ * (decisão do Jota: revela só pra ele — sem linha no log
+ * compartilhado, que revelaria aos aliados). Alvos: inimigos de
+ * `combatEnemies` (PvE) e personagens (rival em duelo PvP; o motor
+ * não tem times, então um aliado escondido também apareceria só para
+ * o Caçador — sem bônus nenhum). Devolve o estado passivo novo, ou
+ * null se nada mudou.
+ */
+function scanCacadorRastro(
+  state: PassiveCombatState,
+  characters: Record<string, Character>,
+  combatEnemies: Record<string, CombatEnemy>,
+  combatParticipants: string[],
+): PassiveCombatState | null {
+  const cacadores = combatParticipants
+    .map((id) => characters[id])
+    .filter((ch): ch is Character => Boolean(ch) && ch.classId === "cacador" && ch.current.hp > 0);
+  if (cacadores.length === 0) return null;
+  if (!state.entries.some((e) => e.id === "combat:hidden" && e.active)) return null;
+  const targets = [
+    ...Object.values(combatEnemies).map((e) => ({ id: e.id, hp: e.current.hp, maxHp: e.stats.hp })),
+    ...combatParticipants
+      .map((id) => characters[id])
+      .filter((ch): ch is Character => Boolean(ch))
+      .map((ch) => ({ id: ch.id, hp: ch.current.hp, maxHp: finalStats(ch).hp })),
+  ];
+  const st = { ...state, entries: state.entries.map((e) => ({ ...e, meta: { ...e.meta } })) };
+  for (const cacador of cacadores) classCacadorRastroScan(st, cacador, targets);
+  return JSON.stringify(st.entries) === JSON.stringify(state.entries) ? null : st;
+}
 
 export type Role = "jogador" | "mestre";
 
@@ -517,7 +566,13 @@ type AppState = {
   armCavaleiroInvestida: (characterId: string) => void;
   /** Monge — Meditação: adia o turno (perde a vez, ataca no fim da rodada com +20% do ATK). */
   meditateMonge: (characterId: string) => void;
+  /** Cavaleiro Celeste — Descida Celestial: ação livre 1x por turno enquanto aéreo (+30% de dano, pousa no chão, não gasta a ação do turno). */
+  descidaCelestial: (characterId: string) => void;
   setGladiadorAdversary: (characterId: string, targetId: string) => void;
+  /** Estado escondido mínimo de combate (mestre marca; base do Rastro de Sangue do Caçador — sistema completo é o Batedor). */
+  setCombatHidden: (targetId: string, hidden: boolean) => void;
+  /** Re-varre o Rastro de Sangue de todos os Caçadores em combate (registro só de cada Caçador, sem log compartilhado). */
+  refreshCacadorRastro: () => void;
   setArtificeProject: (characterId: string, tier: 1 | 2 | 3) => void;
   tryCronomanteRewind: (characterId: string, targetId: string) => void;
   /** Invoca a Rita no combate (Chamado Temporal: 1x por batalha, máx. 3 participações por dia). */
@@ -1828,6 +1883,59 @@ export const usePlatis = create<AppState>()(
             [id]: remaining - cost,
           },
         });
+
+        // Dançarino — Passo de Dança (11/12/2026): mover no turno marca a
+        // flag `moved` — cada ataque feito depois disso recebe +2 AGI
+        // (decisão do Jota: o +2 AGI é pra cada ataque após mover). Vale
+        // para quem move o token (mestre ou o próprio jogador); inimigos
+        // não têm classe e o corpo ignora. Movimento de 0 casas já
+        // retornou acima, sem marcar.
+        {
+          const mover = get().characters[id];
+          if (mover?.classId === "dancarino-de-laminas") {
+            classDancarinoOnMove(get().combatPassiveState, mover);
+            set({ combatPassiveState: get().combatPassiveState });
+          }
+        }
+
+        // Lanceiro — Domínio da Lança (11/12/2026): se um INIMIGO cruzar
+        // a fronteira do alcance da lança (2 casas, Manhattan — decisão
+        // do Jota: o ataque básico é de 2 quadrados), entrando ou
+        // saindo, o próximo ataque do Lanceiro causa +50% (consumo nos
+        // resolvers, só em acerto). Rastreio a cada movimento, não a
+        // cada turno: o motor sabe de onde o inimigo saiu e para onde
+        // foi. "Inimigo" = combatEnemies ou o boss — o motor não tem
+        // times, então aliado cruzando o alcance NÃO arma (e, pela
+        // mesma razão, personagem em duelo PvP também não arma; o
+        // consumo vale nos dois resolvers). O movimento do próprio
+        // Lanceiro não arma ("se o inimigo entrar ou sair"), nem
+        // deslocamento forçado (empurrão da Investida não passa por
+        // aqui — mesmo padrão do Passo de Dança).
+        if (get().combatEnemies[id] || id === BOSS_PARTICIPANT_ID) {
+          const st = get();
+          const lanceiroLogs: CombatLogEntry[] = [];
+          for (const pid of st.combatParticipants) {
+            const lanceiro = st.characters[pid];
+            if (!lanceiro || lanceiro.classId !== "lanceiro" || lanceiro.current.hp <= 0) continue;
+            const r = classLanceiroOnEnemyMove(
+              st.combatPassiveState,
+              lanceiro,
+              id,
+              st.combatPositions[pid],
+              from,
+              target,
+            );
+            if (r.armed && r.note) {
+              lanceiroLogs.push({ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: lanceiro.name + ": " + r.note });
+            }
+          }
+          if (lanceiroLogs.length) {
+            set({
+              combatPassiveState: get().combatPassiveState,
+              combatLog: [...lanceiroLogs, ...get().combatLog].slice(0, 80),
+            });
+          }
+        }
 
         // Homunculo: tocado = adjacente (manhattan 1) enquanto stun de Corpo Artificial
         const s = get();
@@ -3725,6 +3833,59 @@ export const usePlatis = create<AppState>()(
         get().nextTurn();
       },
 
+      // Cavaleiro Celeste — Descida Celestial (decisão do Jota,
+      // 11/12/2026): a Descida NÃO conta como ação. 1x por turno,
+      // enquanto aéreo, na vez dele: ataque físico com +30% de dano
+      // contra o defensor selecionado e pousa no chão logo depois
+      // (perde o +2 AGI aéreo e o −30% corpo a corpo), sem gastar a
+      // ação do turno — o ponteiro de turno não anda e ele ainda age
+      // normalmente depois. Acerto consome nos resolvers; erro também
+      // pousa e gasta a Descida do turno (ele mergulhou). A flag de
+      // 1x por turno reseta no início do turno dele (nextTurn). Sem
+      // re-ascensão prevista: pousou, fica no chão.
+      descidaCelestial: (characterId) => {
+        const s = get();
+        if (!s.combatActive || s.combatMode !== "normal") return;
+        const ch = s.characters[characterId];
+        if (!ch || ch.classId !== "cavaleiro-celeste" || ch.current.hp <= 0) return;
+        if (s.attackerId !== characterId) return;
+        if (s.combatOrder.length > 0 && s.combatOrder[s.combatTurnIndex] !== characterId) return;
+        const def = s.defenderId
+          ? (s.characters[s.defenderId] ?? s.combatEnemies[s.defenderId] ?? null)
+          : null;
+        if (!def || def.id === characterId || def.current.hp <= 0) return;
+        const blocked = s.combatStatusEffects.some(
+          (effect) =>
+            effect.targetId === characterId && effect.stacks > 0 &&
+            ["stun", "freeze", "immobilize"].includes(effect.id),
+        );
+        if (blocked) return;
+        const st = { ...s.combatPassiveState, entries: s.combatPassiveState.entries.map((e) => ({ ...e, meta: { ...e.meta } })) };
+        if (!classCavaleiroCelesteArmDescida(st, ch)) {
+          set({
+            combatLog: [{ id: uid("lg"), at: Date.now(), kind: "system" as const, text: `${ch.name} não pode usar a Descida Celestial agora (precisa estar no ar e ainda não ter descido neste turno).` }, ...s.combatLog].slice(0, 80),
+          });
+          return;
+        }
+        set({
+          combatPassiveState: st,
+          combatLog: [{ id: uid("lg"), at: Date.now(), kind: "system" as const, text: `${ch.name} usa a Descida Celestial contra ${def.name} (+30% de dano, ação livre — não gasta a ação do turno).` }, ...s.combatLog].slice(0, 80),
+        });
+        get().rollCombat("physical");
+        const after = get();
+        if (!after.combatActive) return;
+        // Erro (ou alvo que evitou): a flag continua armada — pousa e
+        // gasta a Descida do turno mesmo assim.
+        const st2 = { ...after.combatPassiveState, entries: after.combatPassiveState.entries.map((e) => ({ ...e, meta: { ...e.meta } })) };
+        const landedOnMiss = classCavaleiroCelesteLandDescida(st2, ch);
+        set({
+          combatPassiveState: landedOnMiss ? st2 : after.combatPassiveState,
+          combatLog: [{ id: uid("lg"), at: Date.now(), kind: "system" as const, text: landedOnMiss
+            ? `${ch.name} pousa no chão após a Descida (perde o +2 AGI aéreo e o −30% corpo a corpo).`
+            : `${ch.name} está no chão após a Descida (perde o +2 AGI aéreo e o −30% corpo a corpo).` }, ...after.combatLog].slice(0, 80),
+        });
+      },
+
       setGladiadorAdversary: (characterId, targetId) => {
         const s = get();
         const ch = s.characters[characterId];
@@ -3736,6 +3897,30 @@ export const usePlatis = create<AppState>()(
           combatPassiveState: st,
           combatLog: [{ id: uid("lg"), at: Date.now(), kind: "system" as const, text: ch.name+": Adversário = "+tname }, ...s.combatLog].slice(0, 80),
         });
+      },
+
+      // Escondido mínimo de combate + Rastro de Sangue do Caçador
+      // (11/12/2026). Quem marca é o mestre (não há skill/estado que
+      // esconda ninguém ainda — isso é o sistema do Batedor, nº 21).
+      // Esconder/revelar NÃO vai para o log compartilhado: revelaria
+      // aos aliados o que o Rastro mostra só ao Caçador. O mestre vê
+      // o selo no token da arena; o Caçador vê o token com selo
+      // RASTRO quando o escondido está a ≤50% de HP.
+      setCombatHidden: (targetId, hidden) => {
+        const s = get();
+        if (!s.combatActive) return;
+        if (!s.characters[targetId] && !s.combatEnemies[targetId]) return;
+        const st = { ...s.combatPassiveState, entries: s.combatPassiveState.entries.map((e) => ({ ...e, meta: { ...e.meta } })) };
+        combatSetHidden(st, targetId, hidden);
+        const scanned = scanCacadorRastro(st, s.characters, s.combatEnemies, s.combatParticipants);
+        set({ combatPassiveState: scanned ?? st });
+      },
+
+      refreshCacadorRastro: () => {
+        const s = get();
+        if (!s.combatActive) return;
+        const scanned = scanCacadorRastro(s.combatPassiveState, s.characters, s.combatEnemies, s.combatParticipants);
+        if (scanned) set({ combatPassiveState: scanned });
       },
 
       setArtificeProject: (characterId, tier) => {
@@ -4031,6 +4216,9 @@ export const usePlatis = create<AppState>()(
       },
 
       nextTurn: () => {
+        // Caçador — Rastro de Sangue: o HP mudou no turno que acabou
+        // (rollCombat chama nextTurn); re-varre antes de avançar.
+        get().refreshCacadorRastro();
         let initial = get();
         if (!initial.combatActive) return;
 
@@ -4369,6 +4557,14 @@ export const usePlatis = create<AppState>()(
                   (e) => e.characterId === actorCh.id && e.id === "class:danca:hit",
                 );
                 if (danca) danca.meta = { ...danca.meta, targets: "" };
+                // Passo de Dança: o +2 AGI por ataque após mover vale só
+                // no turno em que ele se moveu — limpa `moved`/`chained`.
+                classDancarinoResetTurn(passives, actorCh);
+              }
+              // Cavaleiro Celeste: a Descida Celestial é 1x por turno —
+              // a flag `used` reseta no início do turno dele.
+              if (actorCh.classId === "cavaleiro-celeste") {
+                classCavaleiroCelesteResetTurn(passives, actorCh);
               }
               // B10 Pugilista: se não atacou no turno anterior, zera a sequência.
               if (actorCh.classId === "pugilista") {
@@ -4508,6 +4704,44 @@ export const usePlatis = create<AppState>()(
                 },
               };
             }
+          }
+
+          // Alquimista Sombrio — Corrosão Profana: alvo corroído perde
+          // 4 HP no início do turno dele (fixo, sem stack — maxStacks
+          // 1; reaplicar só renova a duração de 2 turnos). Mesmo ponto
+          // do tick de veneno/sangramento; vale p/ personagem e inimigo.
+          for (const corrosaoEffect of effectsAtTurnStart.filter((effect) => effect.id === "corrosao")) {
+            void corrosaoEffect;
+            const character = nextCharacters[nextId];
+            const enemy = nextEnemies[nextId];
+            const actor = character ?? enemy;
+            if (!actor || actor.current.hp <= 0) continue;
+            if (character) {
+              nextCharacters = {
+                ...nextCharacters,
+                [nextId]: {
+                  ...character,
+                  current: { ...character.current, hp: Math.max(0, character.current.hp - 4) },
+                },
+              };
+            } else if (enemy) {
+              nextEnemies = {
+                ...nextEnemies,
+                [nextId]: {
+                  ...enemy,
+                  current: { ...enemy.current, hp: Math.max(0, enemy.current.hp - 4) },
+                },
+              };
+            }
+            currentState = {
+              ...currentState,
+              combatLog: [{
+                id: uid("log"),
+                at: Date.now(),
+                kind: "system" as const,
+                text: `${actor.name} perde 4 HP pela Corrosão.`,
+              }, ...currentState.combatLog].slice(0, 80),
+            };
           }
 
           /* SKILL_GRADUAL_RECOVERY_TICK */
@@ -4793,6 +5027,53 @@ export const usePlatis = create<AppState>()(
         const definition = STATUS_EFFECTS[effectId];
         if (!target || target.current.hp <= 0 || !definition) return false;
 
+        // Gladiador — Arena Sangrenta, restrição de bônus (decisão do
+        // Jota, 11/12/2026: "seria como se roubasse o efeito positivo de
+        // um inimigo"). Enquanto luta contra o Adversário, um efeito
+        // positivo (buff/recovery) que cairia em OUTRO inimigo é
+        // roubado pelo Gladiador: não entra no inimigo e é aplicado no
+        // Gladiador com os mesmos stacks/duração/power (recursão — o
+        // alvo vira personagem, então não rouba de novo). Só inimigo de
+        // verdade (combatEnemies): o motor não tem times, então
+        // personagem (aliado ou duelo PvP) nunca é alvo de roubo —
+        // mesmo padrão do Lanceiro/Cavaleiro. O Adversário precisa
+        // estar vivo em combate; se caiu e o Gladiador ainda não
+        // escolheu outro, não há roubo. Com vários Gladiadores, rouba
+        // o primeiro (ordem dos participantes) cujo Adversário não é o
+        // alvo. Efeito que o inimigo já tinha antes não é roubado
+        // retroativamente — só o que seria aplicado agora.
+        if (s.combatEnemies[targetId]) {
+          const thief = s.combatParticipants
+            .map((pid) => s.characters[pid])
+            .find((ch) => {
+              if (!ch || ch.current.hp <= 0) return false;
+              if (!classGladiadorCanSteal(s.combatPassiveState, ch, targetId, definition.category)) return false;
+              const adv = s.combatPassiveState.entries.find(
+                (e) => e.characterId === ch.id && e.id === "class:gladiador:adv",
+              );
+              const advId = String(adv?.meta?.targetId ?? "");
+              const advFighter = s.characters[advId] ?? s.combatEnemies[advId];
+              return s.combatParticipants.includes(advId) && (advFighter?.current.hp ?? 0) > 0;
+            });
+          if (thief) {
+            const applied = get().applyCombatStatusEffect(effectId, thief.id, {
+              ...options,
+              sourceId: options.sourceId ?? targetId,
+            });
+            if (applied) {
+              set({
+                combatLog: [{
+                  id: uid("lg"),
+                  at: Date.now(),
+                  kind: "passive" as const,
+                  text: `${thief.name}: Arena Sangrenta — rouba ${definition.name} de ${target.name} (efeito positivo de outro inimigo)`,
+                }, ...get().combatLog].slice(0, 80),
+              });
+            }
+            return applied;
+          }
+        }
+
         // CLEAN_IMMUNITY_NORMAL_COMBAT
         const hasCleanImmunity = s.combatStatusEffects.some(
           (effect) =>
@@ -4812,7 +5093,27 @@ export const usePlatis = create<AppState>()(
           return false;
         }
 
+        // Dançarino — Dança da Morte: enquanto a Dança está ativa, efeitos
+        // que reduzem AGI não se aplicam nele (Lentidão, Frio, Resfriado —
+        // os 3 que a conta de atributos desconta em applyCombatStatusStats).
+        // Fora da Dança, os efeitos aplicam normalmente. Só vale no
+        // combate normal (esta função já retorna false fora dele).
         const targetChar = s.characters[targetId];
+        if (
+          targetChar?.classId === "dancarino-de-laminas" &&
+          classDancarinoBlocksAgiEffect(s.combatPassiveState, targetChar, effectId)
+        ) {
+          set({
+            combatLog: [{
+              id: uid("lg"),
+              at: Date.now(),
+              kind: "passive" as const,
+              text: `${targetChar.name}: Dança da Morte — imune a ${definition.name} (não reduz AGI).`,
+            }, ...s.combatLog].slice(0, 80),
+          });
+          return false;
+        }
+
         if (targetChar && definition.category === "debuff") {
           const faeRoll = raceFaeOnNegativeStatus(targetChar);
           if (faeRoll === "convert_to_buff") {
@@ -5217,7 +5518,13 @@ export const usePlatis = create<AppState>()(
               defenderId: get().defenderId,
               passiveState: get().combatPassiveState,
               applyStatus: (effectId, targetId, options) => {
-                get().applyCombatStatusEffect(effectId, targetId, { ...options, sourceId: atk.id });
+                const applied = get().applyCombatStatusEffect(effectId, targetId, { ...options, sourceId: atk.id });
+                // Alquimista Sombrio — Corrosão Profana: envenenar com
+                // qualquer skill dele arma os próximos 2 acertos.
+                if (applied && effectId === "poison" && "raceId" in atk && atk.classId === "alquimista-sombrio") {
+                  const arm = classAlquimistaSombrioOnPoison(get().combatPassiveState, atk, targetId);
+                  if (arm.armed && arm.note) logs.push(`${atk.name}: ${arm.note}`);
+                }
               },
               damageEnemy: (enemyId, amount) => {
                 const en = get().combatEnemies[enemyId];
@@ -5332,10 +5639,38 @@ export const usePlatis = create<AppState>()(
             const r = classAlquimistaSombrioOnSkill(st, atk, true, finalStats(atk).hp);
             if (r.note) set({combatPassiveState:st,combatLog:[{id:uid("lg"),at:Date.now(),kind:"passive" as const,text:r.note},...get().combatLog].slice(0,80)});
             if (r.mult!==1) res.damage=Math.round(res.damage*r.mult);
+            // Sacrifício: 5% do HP máximo (o custo era calculado mas
+            // nunca descontado — sem o desconto o sacrifício nunca
+            // derrubava o HP para a faixa da Alquimia Profana). Piso de
+            // 1 HP, mesmo padrão do Bruxo. Se o sacrifício deixar o
+            // Alquimista com ≤20% de HP, a Alquimia Profana (+3 ATK
+            // MGC/+3 INT) passa a valer do próximo cálculo de
+            // atributos em diante (o resolver desta skill já rodou).
+            if (r.hpCost) {
+              const maxHp = finalStats(atk).hp;
+              const cur = get().characters[atk.id];
+              if (cur) {
+                const hpAfter = Math.max(1, cur.current.hp - r.hpCost);
+                get().patchCharacter(atk.id, { current: { ...cur.current, hp: hpAfter } });
+                if (hpAfter * 5 <= maxHp) {
+                  set({combatLog:[{id:uid("lg"),at:Date.now(),kind:"passive" as const,text:`${atk.name}: Alquimia Profana ativa — +3 ATK MGC · +3 INT enquanto HP ≤ 20% (${hpAfter}/${maxHp})`},...get().combatLog].slice(0,80)});
+                }
+              }
+            }
           }
+          // Elementalista — Convergência Elemental + efeitos simultâneos:
+          // a afinidade é a DA SKILL (skill.affinity), não a do personagem
+          // — antes a loja passava atk.affinityId (constante) e a sequência
+          // travava na primeira afinidade: o +10%/Convergência nunca
+          // avançavam em combate real (mesmo bug corrigido no Mago e no
+          // Runomante). Os efeitos são os mesmos do Mago (decisão do Jota,
+          // 11/12/2026): só visuais, sem duração e sem debuff — o da
+          // afinidade atual e o da anterior aparecem juntos no log visível.
+          // Este ramo roda para defensor personagem (PvP) e inimigo (PvE).
           if (atk.classId === "elementalista") {
-            const r = classElementalistaOnSkill(st, atk, atk.affinityId);
+            const r = classElementalistaOnSkill(st, atk, skill.affinity);
             if (r.note) set({combatPassiveState:st,combatLog:[{id:uid("lg"),at:Date.now(),kind:"passive" as const,text:r.note},...get().combatLog].slice(0,80)});
+            if (r.visualEffects?.length) set({combatPassiveState:st,combatLog:[{id:uid("lg"),at:Date.now(),kind:"passive" as const,text:`${atk.name}: efeitos simultâneos — ${r.visualEffects.join(" + ")}`},...get().combatLog].slice(0,80)});
             if (r.mult!==1) res.damage=Math.round(res.damage*r.mult);
           }
           // Runomante — Runa Primordial: cada skill de afinidade diferente
@@ -5987,6 +6322,93 @@ export const usePlatis = create<AppState>()(
           }
         }
 
+        // Alquimista Sombrio — Corrosão Profana: o resolver consumiu 1
+        // da contagem armada pelo veneno neste acerto; aqui a Corrosão
+        // entra no defensor (2 turnos, −4 HP/turno no início do turno
+        // dele, não removível por limpeza). Fora do bloco de dano para
+        // valer também em acerto com dano 0 e nos dois ramos (PvP/PvE).
+        // Antes do loop de efeitos da skill: se este golpe reenvenenar,
+        // a contagem é renovada para 2 depois do consumo.
+        if (res.hit && res.applyCorrosao) {
+          const appliedCor = get().applyCombatStatusEffect("corrosao", def.id, {
+            duration: 2,
+            sourceId: res.corrosaoSourceId ?? atk.id,
+          });
+          if (appliedCor) {
+            res.log.push({ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `${def.name} está Corroído — −4 HP/turno por 2 turnos (não sai na limpeza)` });
+          }
+        }
+
+        // Cavaleiro — Investida Montada: empurrão + colisão (decisão do
+        // Jota, 11/12/2026). Ao acertar com a Investida armada, o alvo é
+        // empurrado 1 casa PARA LONGE do Cavaleiro. OBSTÁCULO NÃO conta
+        // como colisão: borda da arena ou aliado atrás do alvo só
+        // bloqueiam o empurrão, sem dano adicional. Só outro INIMIGO na
+        // casa de destino causa colisão — o alvo não sai do lugar e ambos
+        // sofrem 20% do ATK do Cavaleiro (collisionDamage do resolver).
+        // "Inimigo" aqui: quem está em combatEnemies ou, no PvP (alvo
+        // personagem), outro personagem que não o Cavaleiro. Alvo já
+        // derrotado pelo golpe não é empurrado.
+        if (res.hit && res.cavaleiroInvestida && "raceId" in atk && atk.classId === "cavaleiro") {
+          const defNow = get().characters[def.id] ?? get().combatEnemies[def.id];
+          if (defNow && defNow.current.hp > 0) {
+            const positions = get().combatPositions;
+            const occupants = get().combatParticipants
+              .filter((pid) => pid !== atk.id && pid !== def.id && positions[pid])
+              .map((pid) => {
+                const ch = get().characters[pid];
+                const en = get().combatEnemies[pid];
+                const hp = ch?.current.hp ?? en?.current.hp ?? 1;
+                return {
+                  id: pid,
+                  x: positions[pid].x,
+                  y: positions[pid].y,
+                  hp,
+                  enemy: Boolean(en) || ("raceId" in def && Boolean(ch)),
+                };
+              })
+              .filter((o) => o.hp > 0);
+            const push = classCavaleiroInvestidaPush(
+              positions[atk.id],
+              positions[def.id],
+              occupants,
+              ARENA_COLS,
+              ARENA_ROWS,
+            );
+            if (push.pushed && push.to) {
+              set({
+                combatPositions: { ...get().combatPositions, [def.id]: push.to },
+              });
+              res.log.push({ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `${atk.name}: Investida empurra ${def.name} 1 casa para longe` });
+            } else if (push.collisionId) {
+              const other = get().characters[push.collisionId] ?? get().combatEnemies[push.collisionId];
+              const amt = res.cavaleiroInvestida.collisionDamage;
+              if (other && amt > 0) {
+                for (const victimId of [def.id, push.collisionId]) {
+                  const victimCh = get().characters[victimId];
+                  if (victimCh) {
+                    const appliedC = applyDamage(victimCh, amt, { paradoxo: ritaParadoxoOpts(get()) });
+                    get().patchCharacter(victimId, { current: appliedC.ch.current });
+                  } else {
+                    const victimEn = get().combatEnemies[victimId];
+                    if (victimEn) {
+                      set({
+                        combatEnemies: {
+                          ...get().combatEnemies,
+                          [victimId]: { ...victimEn, current: { ...victimEn.current, hp: Math.max(0, victimEn.current.hp - amt) } },
+                        },
+                      });
+                    }
+                  }
+                }
+                res.log.push({ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `${atk.name}: Investida — ${def.name} colide com ${other.name}; ambos sofrem ${amt} de dano (20% do ATK)` });
+              }
+            } else if (push.blocked === "edge" || push.blocked === "ally") {
+              res.log.push({ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `${atk.name}: Investida — ${def.name} não é empurrado (${push.blocked === "edge" ? "borda da arena" : "aliado atrás"}); obstáculo não conta como colisão` });
+            }
+          }
+        }
+
         // NORMAL_COMBAT_EXPLOSION_TRIGGER: resolvido pelo fim da duração em nextTurn.
 
         // LIFESTEAL_ACTIVE_NORMAL_COMBAT
@@ -6086,9 +6508,11 @@ export const usePlatis = create<AppState>()(
               continue;
             }
             if (effect.effectId === "clean") {
+              // Corrosão Profana: a Corrosão NÃO sai na limpeza de debuff.
               const removable = get().combatStatusEffects.filter((entry) =>
                 entry.targetId === targetId &&
                 entry.id !== "clean" &&
+                entry.id !== "corrosao" &&
                 STATUS_EFFECTS[entry.id]?.category === "debuff"
               );
               for (const entry of removable) {
@@ -6125,7 +6549,7 @@ export const usePlatis = create<AppState>()(
             const buffStacks = effect.stacks == null || bufferHealerMult === 1 || !statBuffIds.includes(effect.effectId)
               ? effect.stacks
               : Math.max(effect.stacks, Math.round(effect.stacks * bufferHealerMult));
-            get().applyCombatStatusEffect(effect.effectId, targetId, {
+            const appliedEffect = get().applyCombatStatusEffect(effect.effectId, targetId, {
               sourceId: atk.id,
               stacks: buffStacks,
               duration: effect.duration ?? skill?.duration,
@@ -6133,6 +6557,25 @@ export const usePlatis = create<AppState>()(
                 ? undefined
                 : normalizeSkillPercent(effect.percent),
             });
+
+            // Alquimista Sombrio — Corrosão Profana (decisão do Jota,
+            // 11/12/2026: o veneno vem de TODAS as skills dele):
+            // qualquer skill dele que envenene o defensor arma os
+            // próximos 2 ataques bem-sucedidos contra ele para
+            // aplicarem Corrosão. O golpe que envenena não consome a
+            // contagem (o consumo é no resolver, que já rodou).
+            if (
+              appliedEffect &&
+              effect.effectId === "poison" &&
+              !isSelfTarget &&
+              "raceId" in atk &&
+              atk.classId === "alquimista-sombrio"
+            ) {
+              const arm = classAlquimistaSombrioOnPoison(get().combatPassiveState, atk, targetId);
+              if (arm.armed && arm.note) {
+                res.log.push({ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `${atk.name}: ${arm.note}` });
+              }
+            }
 
 
             if (["recovery", "regeneration"].includes(effect.effectId)) {
@@ -6178,6 +6621,41 @@ export const usePlatis = create<AppState>()(
             if (killer?.classId === "necromante") {
               const r = classNecromanteOnKill(st, killer);
               if (r.note) set({combatPassiveState:st,combatLog:[{id:uid("lg"),at:Date.now(),kind:"passive" as const,text:killer.name+": "+r.note},...get().combatLog].slice(0,80)});
+            }
+            // Ronin — Vingança dos 47: aliado derrotado → cada Ronin
+            // vivo em combate marca o responsável, que é QUEM DEU O
+            // GOLPE FINAL (decisão do Jota, 11/12/2026) — aqui, o
+            // atacante desta rolagem. +25% de dano contra ele até ele
+            // ser derrotado (ganchos nos resolvers PvP/PvE); outra
+            // queda com a marca ativa NÃO troca a marca (não pode ser
+            // interrompida até o alvo cair). O motor não tem times:
+            // "aliado" é personagem derrotado e "inimigo responsável"
+            // é o atacante inimigo (combatEnemies) — ou, num combate
+            // sem inimigos (duelo PvP puro), o personagem que deu o
+            // golpe final (rival presumido). Com inimigos em campo,
+            // personagem que derruba personagem é presumido aliado
+            // (fogo amigo) e não vira alvo da Vingança — mesmo padrão
+            // do Gladiador, de não punir o grupo.
+            const killerIsEnemy = Boolean(get().combatEnemies[atk.id]);
+            const enemiesInCombat = get().combatParticipants.some(
+              (pid) => Boolean(get().combatEnemies[pid]),
+            );
+            if (defeatedCharacter && (killerIsEnemy || !enemiesInCombat)) {
+              for (const pid of get().combatParticipants) {
+                const ronin = get().characters[pid];
+                if (!ronin || ronin.classId !== "ronin" || ronin.current.hp <= 0) continue;
+                const r = classRoninVengeanceOnAllyDefeated(st, ronin, defeatedId, atk.id);
+                if (r.marked && r.note) {
+                  set({combatPassiveState:st,combatLog:[{id:uid("lg"),at:Date.now(),kind:"passive" as const,text:ronin.name+": "+r.note+" ("+atk.name+" derrubou "+defeatedCharacter.name+")"},...get().combatLog].slice(0,80)});
+                }
+              }
+            }
+            // Vingança cumprida: o derrotado era o responsável marcado
+            // de algum Ronin → a marca limpa (vale para inimigo ou
+            // personagem derrotado, morto por quem for).
+            for (const roninId of classRoninVengeanceOnDefeated(st, defeatedId)) {
+              const ronin = get().characters[roninId];
+              set({combatPassiveState:st,combatLog:[{id:uid("lg"),at:Date.now(),kind:"passive" as const,text:(ronin?.name ?? "Ronin")+": Vingança dos 47 cumprida — "+def.name+" foi derrotado"},...get().combatLog].slice(0,80)});
             }
           }
           const nextParticipants = get().combatParticipants.filter(
