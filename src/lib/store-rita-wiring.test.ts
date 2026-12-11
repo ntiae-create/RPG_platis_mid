@@ -1,0 +1,273 @@
+/**
+ * Testes da LIGAÇÃO da Rita na loja (store.ts) — Chamado Temporal.
+ *
+ * Cobre os pontos 1–4 e 6 da integração; o ponto 5 (Decreto Futuro) e a
+ * parte manual do ponto 6 ficam documentados no STORE-WIRING-REPORT.md
+ * (não há onde automatizar sem inventar um sistema novo).
+ *
+ * Roda com `node --test` no ambiente isolado (imports relativos .ts).
+ * Dado fixo (Math.random = 0.5) para as rolagens do combate.
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { usePlatis } from "./store.ts";
+import { createCharacter, finalStats } from "./stats.ts";
+import {
+  RITA_ENTRY_CRONICA,
+  RITA_ENTRY_PARADOXO,
+  findRitaId,
+} from "./special-characters/rita-summon.ts";
+import { applyDamage } from "./combat.ts";
+import { ritaKit } from "../data/character-kits/rita.ts";
+import type { Character } from "../data/types.ts";
+import type { PassiveCombatState } from "./passives/types.ts";
+
+// Dado determinístico, mas variando (o `uid` da loja usa Math.random:
+// um stub constante faria todos os ids colidirem).
+let seed = 123456789;
+Math.random = () => {
+  seed = (seed * 1103515245 + 12345) % 2147483648;
+  return seed / 2147483648;
+};
+
+const api = () => usePlatis.getState();
+
+function fresh(): void {
+  api().resetAll();
+  api().setRole("mestre");
+}
+
+function addAlly(
+  name: string,
+  raceId: string,
+  classId: string,
+  affinityId: Character["affinityId"],
+  agi: number,
+): string {
+  const ch = createCharacter({ name, gender: "masculino", raceId, classId, affinityId });
+  api().addCharacter({ ...ch, allocated: { ...ch.allocated, agi } });
+  return ch.id;
+}
+
+function addEnemy(name = "Eco Oco", agi = 5): string {
+  api().addCombatEnemy({
+    name,
+    kind: "monster",
+    level: 1,
+    stats: { hp: 50, mp: 0, est: 0, san: 50, atk: 5, atkMgc: 0, def: 0, res: 0, agi, int: 0 },
+    current: { hp: 50, mp: 0, est: 0, san: 50 },
+    skills: [],
+  });
+  const ids = Object.keys(api().combatEnemies);
+  return ids[ids.length - 1];
+}
+
+/** Batalha com Aldo (agi 20, age primeiro), Bia (agi 10) e um inimigo. */
+function startBattle(): { a: string; b: string; enemy: string } {
+  const a = addAlly("Aldo", "humano", "guerreiro", "fogo", 20);
+  const b = addAlly("Bia", "elfo", "mago", "luz", 10);
+  const enemy = addEnemy();
+  // Skill aprovada e grátis para o Aldo — a Crônica só conta skill, não ataque básico.
+  const chA = api().characters[a];
+  api().patchCharacter(a, {
+    skills: [
+      {
+        ...chA.skills[0],
+        name: "Golpe Teste",
+        type: "ataque",
+        target: "unico",
+        range: 6,
+        cost: { hp: 0, mp: 0, est: 0 },
+        status: "approved",
+      },
+      ...chA.skills.slice(1),
+    ],
+  });
+  api().startCombat();
+  assert.equal(api().combatActive, true);
+  assert.equal(api().attackerId, a);
+  return { a, b, enemy };
+}
+
+function ritaId(): string | null {
+  return findRitaId(api().combatParticipants.map((id) => api().characters[id]));
+}
+
+function cronicaEntry(rid: string) {
+  return api().combatPassiveState.entries.find(
+    (e) => e.characterId === rid && e.id === RITA_ENTRY_CRONICA,
+  );
+}
+
+function paradoxoEntry(rid: string) {
+  return api().combatPassiveState.entries.find(
+    (e) => e.characterId === rid && e.id === RITA_ENTRY_PARADOXO,
+  );
+}
+
+function logText(): string {
+  return api().combatLog.map((l) => l.text).join("\n");
+}
+
+test("summon registra participação, arma as passivas e só vale 1x por batalha", () => {
+  fresh();
+  startBattle();
+  assert.equal(api().summonRita(), true);
+  const rid = ritaId();
+  assert.ok(rid);
+  const rita = api().characters[rid];
+  assert.equal(rita.name, "Rita");
+  // Chronums/Atemporal não estão no catálogo: sem o `allocated` da
+  // invocação ela nasceria com 0 de HP. O summon usa os stats da Rita.
+  assert.equal(finalStats(rita).hp, 70);
+  assert.equal(rita.current.hp, 70);
+  assert.equal(finalStats(rita).mp, 65);
+  assert.equal(api().ritaSummonDay.participations, 1);
+  assert.equal(api().ritaBattle?.summonedThisBattle, true);
+  assert.equal(api().ritaBattle?.turnsRemaining, 3);
+  const cronica = cronicaEntry(rid);
+  assert.ok(cronica);
+  assert.equal(cronica.stacks, 0);
+  assert.equal(cronica.maxStacks, 6);
+  const paradoxo = paradoxoEntry(rid);
+  assert.ok(paradoxo);
+  assert.equal(paradoxo.meta.armed, true);
+  assert.equal(paradoxo.meta.used, false);
+  assert.match(logText(), /Chamado Temporal — fica por 3 turnos \(participação 1\/3 hoje\)/);
+  // 1x por batalha.
+  assert.equal(api().summonRita(), false);
+  assert.equal(api().ritaSummonDay.participations, 1);
+});
+
+test("4ª invocação no mesmo dia é negada (máx. 3 participações/dia)", () => {
+  fresh();
+  startBattle();
+  assert.equal(api().summonRita(), true);
+  api().endCombat();
+  api().startCombat();
+  assert.equal(api().summonRita(), true);
+  api().endCombat();
+  api().startCombat();
+  assert.equal(api().summonRita(), true);
+  assert.equal(api().ritaSummonDay.participations, 3);
+  api().endCombat();
+  api().startCombat();
+  assert.equal(api().summonRita(), false);
+  assert.equal(api().ritaSummonDay.participations, 3);
+  assert.match(logText(), /Chamado Temporal esgotado hoje/);
+});
+
+test("Rita some do combate após 3 turnos", () => {
+  fresh();
+  startBattle();
+  assert.equal(api().summonRita(), true);
+  const rid = ritaId();
+  assert.ok(rid);
+  let ritaTurns = 0;
+  let guard = 0;
+  while (api().combatParticipants.includes(rid) && guard++ < 40) {
+    if (api().attackerId === rid) ritaTurns++;
+    api().nextTurn();
+  }
+  assert.equal(ritaTurns, 3);
+  assert.ok(!api().combatParticipants.includes(rid));
+  assert.ok(!api().combatOrder.includes(rid));
+  assert.equal(api().combatActive, true);
+  assert.match(logText(), /Rita desaparece — o Chamado Temporal terminou \(3 turnos\)/);
+});
+
+test("Crônica conta quando aliado usa skill; Ascensão desconta o MP da skill da Rita", () => {
+  fresh();
+  const { a, enemy } = startBattle();
+  assert.equal(api().summonRita(), true);
+  const rid = ritaId();
+  assert.ok(rid);
+  // Aldo usa a skill no inimigo → +1 Crônica.
+  api().selectFighter("defender", enemy);
+  api().rollCombat("physical", api().characters[a].skills[0].id);
+  assert.equal(cronicaEntry(rid)?.stacks, 1);
+  // Avança até a vez da Rita: no início do turno dela a Crônica vira Ascensão.
+  let guard = 0;
+  while (api().attackerId !== rid && guard++ < 20) api().nextTurn();
+  assert.equal(api().attackerId, rid);
+  assert.equal(cronicaEntry(rid)?.stacks, 0);
+  assert.equal(cronicaEntry(rid)?.meta.ascensao, 1);
+  // Rita usa Aceleração Temporal (3 MP) no Aldo; a Ascensão absorve 1 MP.
+  assert.equal(api().characters[rid].current.mp, 65);
+  api().selectFighter("defender", a);
+  api().rollCombat("magical", "kit:rita-aceleracao-temporal");
+  assert.equal(api().characters[rid].current.mp, 63);
+  assert.equal(cronicaEntry(rid)?.meta.ascensao, 0);
+  // A própria skill dela não gera Crônica.
+  assert.equal(cronicaEntry(rid)?.stacks, 0);
+  assert.match(logText(), /Ascensão Cronal absorveu 1 MP do custo de Aceleração Temporal/);
+});
+
+test("Paradoxo Temporal salva aliado com 25% do HP (loja e applyDamage)", () => {
+  // Via applyDamage (dano letal no combate): 1x por batalha.
+  const state: PassiveCombatState = { entries: [] };
+  const fakeRita = {
+    id: "rita-1",
+    name: "Rita",
+    raceId: "humano",
+    classId: "mago",
+    brasaoXp: 0,
+    allocated: {},
+  } as unknown as Character;
+  ritaKit.onCombatStart?.({
+    self: fakeRita,
+    allyIds: ["rita-1", "vitima-1"],
+    passiveState: state,
+    applyStatus: () => {},
+    log: () => {},
+  });
+  const victim = createCharacter({
+    name: "Vitima",
+    gender: "masculino",
+    raceId: "humano",
+    classId: "guerreiro",
+    affinityId: "fogo",
+  });
+  const maxHp = finalStats(victim).hp;
+  // applyDamage é puro: devolve o personagem atualizado em `saved.ch`,
+  // sem mutar o original.
+  const saved = applyDamage(victim, 999, { paradoxo: { state, ritaId: "rita-1" } });
+  assert.equal(saved.paradoxoSaved, true);
+  assert.equal(saved.ch.current.hp, Math.max(1, Math.floor((maxHp * 25) / 100)));
+  const again = applyDamage(saved.ch, 999, { paradoxo: { state, ritaId: "rita-1" } });
+  assert.equal(again.paradoxoSaved, false);
+  assert.equal(again.ch.current.hp, 0);
+
+  // Via loja (o mestre aplica na mão quando o dano não passa por applyDamage).
+  fresh();
+  const { b } = startBattle();
+  assert.equal(api().summonRita(), true);
+  const rid = ritaId();
+  assert.ok(rid);
+  const maxHpB = finalStats(api().characters[b]).hp;
+  api().patchCharacter(b, { current: { ...api().characters[b].current, hp: 1 } });
+  api().tryRitaParadoxo(b);
+  assert.equal(
+    api().characters[b].current.hp,
+    Math.max(1, Math.floor((maxHpB * 25) / 100)),
+  );
+  assert.equal(paradoxoEntry(rid)?.meta.used, true);
+  // Segunda vez não salva de novo.
+  api().patchCharacter(b, { current: { ...api().characters[b].current, hp: 1 } });
+  api().tryRitaParadoxo(b);
+  assert.equal(api().characters[b].current.hp, 1);
+  // A própria Rita não é salva pelo próprio Paradoxo.
+  api().patchCharacter(rid, { current: { ...api().characters[rid].current, hp: 1 } });
+  api().tryRitaParadoxo(rid);
+  assert.equal(api().characters[rid].current.hp, 1);
+});
+
+test("summon negado sem ser mestre e fora de combate", () => {
+  fresh();
+  assert.equal(api().summonRita(), false);
+  startBattle();
+  api().setRole("jogador");
+  assert.equal(api().summonRita(), false);
+  api().setRole("mestre");
+  assert.equal(api().summonRita(), true);
+});

@@ -10,6 +10,10 @@ import { useState, useEffect, useCallback, useMemo } from "react";
 import { PassiveIndicators } from "./passive-indicators";
 import { listPassiveVisuals } from "@/lib/passives";
 import { finalStats } from "@/lib/stats";
+import {
+  RITA_SUMMON_MAX_PER_DAY,
+  ritaSummonButtonState,
+} from "@/lib/special-characters/rita-summon";
 import { getCharacterKit, characterBrasaoLevel } from "@/data/character-kits";
 import {
   ARENA_COLS,
@@ -286,6 +290,16 @@ export function CombatPanel() {
   const addNpcAsEnemy = usePlatis((s) => s.addNpcAsEnemy);
   const combatPassiveState = usePlatis((s) => s.combatPassiveState);
   const endCombat = usePlatis((s) => s.endCombat);
+  // Chamado Temporal — Rita (personagem especial): só o mestre invoca.
+  const summonRita = usePlatis((s) => s.summonRita);
+  const ritaSummonDay = usePlatis((s) => s.ritaSummonDay);
+  const ritaBattle = usePlatis((s) => s.ritaBattle);
+  const ritaButton = ritaSummonButtonState(ritaSummonDay, ritaBattle, combatActive);
+  // Motivo da última tentativa negada (a loja também registra no log).
+  const [ritaSummonError, setRitaSummonError] = useState<string | null>(null);
+  useEffect(() => {
+    setRitaSummonError(null);
+  }, [combatActive]);
 const nextTurn = usePlatis((s) => s.nextTurn);
   const clearCombatLog = usePlatis((s) => s.clearCombatLog);
   const characters = usePlatis((s) => s.characters);
@@ -819,6 +833,38 @@ const nextTurn = usePlatis((s) => s.nextTurn);
                     Encerrar combate
                   </Button>
                 )}
+                {/* Chamado Temporal — Rita (personagem especial,
+                    Chronums/Atemporal/Luz): 1x por batalha, máx. 3
+                    participações por dia, fica 3 turnos e some. Só o
+                    mestre vê; o painel é o de combate normal. */}
+                <div className="flex flex-col gap-1">
+                  <Button
+                    variant="outline"
+                    disabled={ritaButton.disabled}
+                    title={ritaButton.reason ?? "Invocar a Rita no combate"}
+                    onClick={() => {
+                      if (summonRita()) {
+                        setRitaSummonError(null);
+                      } else {
+                        setRitaSummonError(
+                          ritaButton.reason ?? "Rita já está no combate.",
+                        );
+                      }
+                    }}
+                  >
+                    ⏳ Chamado Temporal
+                  </Button>
+                  <p className="text-[11px] text-muted">
+                    {ritaButton.activeTurn !== null
+                      ? `Rita em combate — turno ${ritaButton.activeTurn} de 3 · ${ritaButton.remainingToday} de ${RITA_SUMMON_MAX_PER_DAY} hoje`
+                      : `${ritaButton.remainingToday} de ${RITA_SUMMON_MAX_PER_DAY} participações hoje`}
+                  </p>
+                  {ritaSummonError && (
+                    <p className="text-[11px] font-semibold text-red-400">
+                      {ritaSummonError}
+                    </p>
+                  )}
+                </div>
               </>
             ) : (
               <p className="text-xs text-muted">

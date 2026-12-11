@@ -4,6 +4,10 @@ import type { Character, CombatEnemy, CombatLogEntry, Skill, Stats, StatusEffect
 import { rollDie, uid } from "./utils";
 import { finalStats } from "./stats";
 import {
+  RITA_ENTRY_PARADOXO,
+  RITA_PARADOX_REVIVE_HP_PCT,
+} from "@/lib/special-characters/rita-summon";
+import {
   applyStatMods,
   emptyPassiveState,
   raceAvoidAttack,
@@ -604,15 +608,52 @@ export function resolveAttack(opts: {
 export function applyDamage(
   ch: Character,
   amount: number,
-  opts?: { roll?: () => number },
-): { ch: Character; survivedAt1: boolean; stunnedNotDead?: boolean; note?: string } {
+  opts?: {
+    roll?: () => number;
+    /**
+     * Paradoxo Temporal da Rita: quando um aliado sofreria dano letal,
+     * o tempo volta e ele fica com 25% do HP (1x por batalha).
+     * Só vale para dano de combate via applyDamage — morte por
+     * sangramento/veneno/explosão no início do turno não passa por aqui
+     * (nesses casos o mestre usa `tryRitaParadoxo` na loja).
+     * A própria Rita não é salva pelo próprio Paradoxo.
+     */
+    paradoxo?: { state: PassiveCombatState; ritaId: string };
+  },
+): {
+  ch: Character;
+  survivedAt1: boolean;
+  stunnedNotDead?: boolean;
+  note?: string;
+  paradoxoSaved?: boolean;
+} {
   const hp = ch.current.hp - amount;
   const result = raceOnLethal(ch, hp, opts?.roll ?? Math.random);
+  let finalHp = result.hp;
+  let paradoxoSaved = false;
+  let note = result.note;
+  if (finalHp <= 0 && opts?.paradoxo && ch.id !== opts.paradoxo.ritaId) {
+    const { state, ritaId } = opts.paradoxo;
+    const entry = state.entries.find(
+      (e) => e.characterId === ritaId && e.id === RITA_ENTRY_PARADOXO,
+    );
+    if (entry?.active && entry.meta?.armed && !entry.meta?.used) {
+      const maxHp = finalStats(ch).hp;
+      finalHp = Math.max(
+        1,
+        Math.floor((maxHp * RITA_PARADOX_REVIVE_HP_PCT) / 100),
+      );
+      entry.meta = { ...entry.meta, armed: false, used: true };
+      paradoxoSaved = true;
+      note = `Paradoxo Temporal — ${ch.name} seria derrotado, mas o tempo voltou: fica com ${finalHp} HP (25%)`;
+    }
+  }
   return {
-    ch: { ...ch, current: { ...ch.current, hp: Math.max(0, result.hp) } },
+    ch: { ...ch, current: { ...ch.current, hp: Math.max(0, finalHp) } },
     survivedAt1: result.survivedAt1,
     stunnedNotDead: result.stunnedNotDead,
-    note: result.note,
+    note,
+    paradoxoSaved,
   };
 }
 

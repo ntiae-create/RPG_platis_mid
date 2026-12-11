@@ -68,7 +68,26 @@ import {
   hraesvelgrBlocksMelee,
   type HraesvelgrMeta,
 } from "@/data/world-boss-kits";
-import { getCharacterKit, getKitSkill } from "@/data/character-kits";
+import { getCharacterKit, getKitSkill, ritaKit } from "@/data/character-kits";
+import {
+  RITA_ALLOCATED_STATS,
+  RITA_ENTRY_PARADOXO,
+  RITA_LEVEL,
+  RITA_NAME,
+  RITA_PARADOX_REVIVE_HP_PCT,
+  advanceRitaTurn,
+  canSummonToday,
+  emptyBattleState,
+  emptyDayState,
+  findRitaId,
+  recordParticipation,
+  ritaAscensao,
+  ritaAscensaoDiscount,
+  ritaOnAllySkillUsed,
+  startParticipation,
+  type RitaBattleState,
+  type RitaDayState,
+} from "@/lib/special-characters/rita-summon";
 import { canUnlockTreeNode, getCharacterTree } from "@/data/character-trees";
 import { rollDie } from "@/lib/utils";
 import { parseSkillCommands, normalizeSkillPercent } from "./skill-command-runtime";
@@ -389,6 +408,10 @@ type AppState = {
   combatEnemies: Record<string, CombatEnemy>;
   combatStatusEffects: StatusEffectInstance[];
   combatPassiveState: PassiveCombatState;
+  /** Chamado Temporal da Rita: participações do dia (persistido). */
+  ritaSummonDay: RitaDayState;
+  /** Chamado Temporal da Rita: estado da participação na batalha atual (só combate, não persistido). */
+  ritaBattle: RitaBattleState | null;
   combatArena: string | null;
   worldBossCombat: WorldBossCombatState | null;
   worldBossId: string | null;
@@ -484,6 +507,10 @@ type AppState = {
   setGladiadorAdversary: (characterId: string, targetId: string) => void;
   setArtificeProject: (characterId: string, tier: 1 | 2 | 3) => void;
   tryCronomanteRewind: (characterId: string, targetId: string) => void;
+  /** Invoca a Rita no combate (Chamado Temporal: 1x por batalha, máx. 3 participações por dia). */
+  summonRita: () => boolean;
+  /** Paradoxo Temporal da Rita: salva um aliado com 25% do HP (1x por batalha; o mestre aplica). */
+  tryRitaParadoxo: (targetId: string) => void;
   setPaladinoOath: (characterId: string, allyId: string) => void;
   setDomadorBond: (characterId: string, creatureId: string) => void;
   setMarioneteLink: (characterId: string, linkedId: string) => void;
@@ -600,6 +627,8 @@ function empty(): Pick<
   | "combatEnemies"
   | "combatStatusEffects"
   | "combatPassiveState"
+  | "ritaSummonDay"
+  | "ritaBattle"
   | "combatArena"
   | "worldBossId"
   | "worldBossCombat"
@@ -650,6 +679,8 @@ function empty(): Pick<
     combatEnemies: {},
     combatStatusEffects: [],
     combatPassiveState: emptyPassiveState(),
+    ritaSummonDay: emptyDayState(),
+    ritaBattle: null,
     combatArena: null,
     worldBossId: null,
     worldBossCombat: null,
@@ -1018,6 +1049,15 @@ function applyCharacterXpProgression(
   next.current = { ...next.current, san: stats.san };
 
   return { next, gained };
+}
+
+/** Contexto do Paradoxo Temporal para o applyDamage (só quando a Rita está no combate). */
+function ritaParadoxoOpts(
+  s: AppState,
+): { state: PassiveCombatState; ritaId: string } | undefined {
+  const ritaId = findRitaId(s.combatParticipants.map((id) => s.characters[id]));
+  if (!ritaId) return undefined;
+  return { state: s.combatPassiveState, ritaId };
 }
 
 export const usePlatis = create<AppState>()(
@@ -3570,6 +3610,8 @@ export const usePlatis = create<AppState>()(
           combatRound: 1,
           combatStatusEffects: [],
           combatPassiveState: passiveState,
+          // Nova batalha: a Rita ainda não foi invocada nela.
+          ritaBattle: null,
           attackerId: firstId,
           defenderId: order.length > 1 ? order[1] : null,
           pendingCounter: null,
@@ -3680,6 +3722,156 @@ export const usePlatis = create<AppState>()(
         });
       },
 
+      summonRita: () => {
+        const s = get();
+        if (s.role !== "mestre") return false;
+        if (!s.combatActive || s.combatMode !== "normal") return false;
+        // 1x por batalha.
+        if (s.ritaBattle?.summonedThisBattle) {
+          set({ combatLog: [{ id: uid("lg"), at: Date.now(), kind: "system" as const, text: "Rita já foi invocada nesta batalha (Chamado Temporal: 1x por batalha)." }, ...get().combatLog].slice(0, 80) });
+          return false;
+        }
+        // Máx. 3 participações por dia.
+        if (!canSummonToday(s.ritaSummonDay)) {
+          set({ combatLog: [{ id: uid("lg"), at: Date.now(), kind: "system" as const, text: "Chamado Temporal esgotado hoje — Rita já participou de 3 batalhas." }, ...get().combatLog].slice(0, 80) });
+          return false;
+        }
+        // Acha a Rita (NPC com esse nome) ou cria uma nova. Personagens
+        // de players chamados "Rita" não são usados aqui — o Chamado
+        // invoca a personagem especial, não um player.
+        const existingId = findRitaId([
+          ...Object.values(s.npcs),
+          ...Object.values(s.characters).filter((c) => s.combatNpcIds.includes(c.id)),
+        ]);
+        if (existingId && s.combatParticipants.includes(existingId)) {
+          set({ combatLog: [{ id: uid("lg"), at: Date.now(), kind: "system" as const, text: "Rita já está no combate." }, ...get().combatLog].slice(0, 80) });
+          return false;
+        }
+        // A Rita sempre chega com os vitais cheios (ela "volta" a cada
+        // Chamado); se um NPC Rita criado na mão não tiver atributos,
+        // usa os da invocação (Chronums/Atemporal não estão no catálogo,
+        // então finalStats daria 0 sem o `allocated` abaixo).
+        const ensureRitaStats = (ch: Character): Character => {
+          let next = ch;
+          if (finalStats(next).hp <= 0) {
+            next = { ...next, level: RITA_LEVEL, allocated: { ...RITA_ALLOCATED_STATS } };
+          }
+          const stats = finalStats(next);
+          return {
+            ...next,
+            current: { hp: stats.hp, mp: stats.mp, est: stats.est, san: stats.san },
+          };
+        };
+        let rita: Character;
+        let npcs = s.npcs;
+        if (existingId) {
+          const found = (s.npcs[existingId] ?? s.characters[existingId]) as Character;
+          rita = ensureRitaStats(found);
+          npcs = { ...s.npcs, [existingId]: rita };
+        } else {
+          const base = createCharacter({
+            name: "Rita",
+            gender: "feminino",
+            raceId: "chronums",
+            classId: "atemporal",
+            affinityId: "luz",
+          });
+          const stats = finalStats({ ...base, allocated: RITA_ALLOCATED_STATS, brasaoXp: 0 });
+          rita = {
+            ...base,
+            level: RITA_LEVEL,
+            allocated: { ...RITA_ALLOCATED_STATS },
+            current: { hp: stats.hp, mp: stats.mp, est: stats.est, san: stats.san },
+            // As skills dela vêm do kit (o painel lista getCharacterKit);
+            // não há skills comuns para não duplicar custo nem botões vazios.
+            skills: [],
+            personalPassive: {
+              name: "Crônica Temporal",
+              description:
+                "Quando um aliado usa uma habilidade, Rita ganha 1 pilha de Crônica (máx. 6). No fim do turno, cada pilha vira 1 de Ascensão Cronal.",
+              stacks: 0,
+            },
+          };
+          npcs = { ...s.npcs, [rita.id]: rita };
+        }
+        const ritaId = rita.id;
+        const characters = { ...s.characters, [ritaId]: rita };
+        const combatNpcIds = [...new Set([...s.combatNpcIds, ritaId])];
+        const combatParticipants = [...s.combatParticipants, ritaId];
+        const combatOrder = [...s.combatOrder, ritaId];
+        const combatPositions = {
+          ...s.combatPositions,
+          [ritaId]: { x: 1, y: Math.min(11, 2 + combatParticipants.length * 2) },
+        };
+        const combatMovement = { ...s.combatMovement, [ritaId]: MOVE_PER_TURN };
+        const combatXpParticipants = [...new Set([...s.combatXpParticipants, ritaId])];
+        // Arma as passivas dela na entrada (Crônica + Paradoxo).
+        const passiveState = {
+          ...s.combatPassiveState,
+          entries: s.combatPassiveState.entries.map((e) => ({ ...e, meta: { ...e.meta } })),
+        };
+        const startNotes: string[] = [];
+        const allyIds = combatParticipants.filter((id) => Boolean(characters[id]));
+        ritaKit.onCombatStart?.({
+          self: rita,
+          allyIds,
+          passiveState,
+          applyStatus: (effectId, targetId, options) => {
+            get().applyCombatStatusEffect(effectId, targetId, { ...options, sourceId: ritaId });
+          },
+          log: (text) => startNotes.push(text),
+        });
+        const { day } = recordParticipation(s.ritaSummonDay);
+        set({
+          npcs,
+          characters,
+          combatNpcIds,
+          combatParticipants,
+          combatOrder,
+          combatPositions,
+          combatMovement,
+          combatXpParticipants,
+          combatPassiveState: passiveState,
+          ritaSummonDay: day,
+          ritaBattle: startParticipation(emptyBattleState()),
+          combatLog: [
+            { id: uid("lg"), at: Date.now(), kind: "system" as const, text: `Rita atendeu ao Chamado Temporal — fica por 3 turnos (participação ${day.participations}/3 hoje).` },
+            ...startNotes.map((text) => ({ id: uid("lg"), at: Date.now(), kind: "system" as const, text })),
+            ...s.combatLog,
+          ].slice(0, 80),
+        });
+        return true;
+      },
+
+      tryRitaParadoxo: (targetId) => {
+        const s = get();
+        if (s.role !== "mestre") return;
+        if (!s.combatActive || s.combatMode !== "normal") return;
+        const target = s.characters[targetId];
+        if (!target || target.current.hp <= 0) return;
+        const ritaId = findRitaId(
+          s.combatParticipants.map((id) => s.characters[id]),
+        );
+        // A própria Rita não é salva pelo próprio Paradoxo.
+        if (!ritaId || targetId === ritaId) return;
+        const st = { ...s.combatPassiveState, entries: s.combatPassiveState.entries.map((e) => ({ ...e, meta: { ...e.meta } })) };
+        const entry = st.entries.find(
+          (e) => e.characterId === ritaId && e.id === RITA_ENTRY_PARADOXO,
+        );
+        if (!entry?.active || !entry.meta?.armed || entry.meta?.used) {
+          set({ combatLog: [{ id: uid("lg"), at: Date.now(), kind: "system" as const, text: "Rita: Paradoxo Temporal indisponível (já usado ou não armado)." }, ...s.combatLog].slice(0, 80) });
+          return;
+        }
+        const maxHp = finalStats(target).hp;
+        const hp = Math.max(1, Math.floor((maxHp * RITA_PARADOX_REVIVE_HP_PCT) / 100));
+        entry.meta = { ...entry.meta, armed: false, used: true };
+        get().patchCharacter(targetId, { current: { ...target.current, hp } });
+        set({
+          combatPassiveState: st,
+          combatLog: [{ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `Rita: Paradoxo Temporal — ${target.name} voltou no tempo com ${hp} HP (25%).` }, ...s.combatLog].slice(0, 80),
+        });
+      },
+
       setPaladinoOath: (characterId, allyId) => {
         const s = get();
         const ch = s.characters[characterId];
@@ -3768,8 +3960,54 @@ export const usePlatis = create<AppState>()(
       },
 
       nextTurn: () => {
-        const initial = get();
+        let initial = get();
         if (!initial.combatActive) return;
+
+        // Rita — personagem especial: o turno dela acabou. Conta 1 dos 3
+        // turnos da participação; no fim do 3º ela some do combate.
+        // Vale qualquer turno que passa (mesmo bloqueado por stun/freeze/
+        // immobilize — a participação dura 3 turnos, agindo ou não).
+        {
+          const ritaId = findRitaId(
+            initial.combatParticipants.map((id) => initial.characters[id]),
+          );
+          const battle = initial.ritaBattle;
+          if (
+            ritaId &&
+            battle?.summonedThisBattle &&
+            initial.attackerId === ritaId
+          ) {
+            const { next, leaves } = advanceRitaTurn(battle);
+            if (leaves) {
+              const positions = { ...initial.combatPositions };
+              delete positions[ritaId];
+              const movement = { ...initial.combatMovement };
+              delete movement[ritaId];
+              set({
+                ritaBattle: next,
+                combatParticipants: initial.combatParticipants.filter(
+                  (id) => id !== ritaId,
+                ),
+                combatOrder: initial.combatOrder.filter((id) => id !== ritaId),
+                combatPositions: positions,
+                combatMovement: movement,
+                combatLog: [
+                  {
+                    id: uid("lg"),
+                    at: Date.now(),
+                    kind: "system" as const,
+                    text: "Rita desaparece — o Chamado Temporal terminou (3 turnos).",
+                  },
+                  ...initial.combatLog,
+                ].slice(0, 80),
+              });
+            } else {
+              set({ ritaBattle: next });
+            }
+            // Re-lê o estado: a Rita pode ter saído do combate acima.
+            initial = get();
+          }
+        }
 
         const aliveParticipants = initial.combatParticipants.filter((id) => {
           const character = initial.characters[id];
@@ -4118,6 +4356,12 @@ export const usePlatis = create<AppState>()(
                 ? updatedOrder.indexOf(nextId)
                 : 0,
               combatLog: currentState.combatLog,
+              // As mutações de passivas do turno (tick de durações,
+              // onPassiveTurn dos kits) precisam persistir — sem isso
+              // elas são calculadas e descartadas (ex.: a Crônica da
+              // Rita nunca viraria Ascensão e o marcador de "1 skill
+              // por turno" nunca seria desativado).
+              combatPassiveState: currentState.combatPassiveState,
               pendingCounter: null,
             });
 
@@ -4164,6 +4408,12 @@ export const usePlatis = create<AppState>()(
             defenderId: targetId,
             pendingCounter: null,
             combatLog: logEntries,
+            // As mutações de passivas do turno (tick de durações,
+            // onPassiveTurn dos kits) precisam persistir — sem isso
+            // elas são calculadas e descartadas (ex.: a Crônica da
+            // Rita nunca viraria Ascensão e o marcador de "1 skill
+            // por turno" nunca seria desativado).
+            combatPassiveState: currentState.combatPassiveState,
             // O turno de nextId começou: movimento dele volta para 5.
             combatMovement: {
               ...currentState.combatMovement,
@@ -4219,6 +4469,7 @@ export const usePlatis = create<AppState>()(
           combatAirborne: {},
           combatStatusEffects: [],
           combatPassiveState: emptyPassiveState(),
+          ritaBattle: null,
           combatArena: get().combatArena,
           defenderId: null,
           pendingCounter: null,
@@ -4561,19 +4812,37 @@ export const usePlatis = create<AppState>()(
           const found = kitSkillId ? getKitSkill(atk, kitSkillId) : null;
           if (found) {
             const { kit, skill: kSkill } = found;
+            // Rita — Ascensão Cronal: cada pilha vale 1 MP do custo da
+            // skill. O desconto é calculado antes e só consumido se a
+            // skill puder ser paga (o kit sozinho não devolve MP).
+            let mpCost = kSkill.cost.mp;
+            let ascensaoDiscount = 0;
+            if (kit.matchName === RITA_NAME) {
+              ascensaoDiscount = Math.min(
+                ritaAscensao(get().combatPassiveState, atk.id),
+                kSkill.cost.mp,
+              );
+              mpCost = kSkill.cost.mp - ascensaoDiscount;
+            }
             // custos do kit
             const cur = { ...atk.current };
             cur.hp -= kSkill.cost.hp;
-            cur.mp -= kSkill.cost.mp;
+            cur.mp -= mpCost;
             cur.est -= kSkill.cost.est;
             if (cur.hp < 0 || cur.mp < 0 || cur.est < 0) {
               set({ combatLog: [{ id: uid("lg"), at: Date.now(), kind: "system" as const, text: "Recursos insuficientes para "+kSkill.name }, ...get().combatLog].slice(0,80) });
               return;
             }
+            if (ascensaoDiscount > 0) {
+              ritaAscensaoDiscount(get().combatPassiveState, atk.id, kSkill.cost.mp);
+            }
             get().patchCharacter(atk.id, { current: cur });
             const allyIds = get().combatParticipants.filter((id) => Boolean(get().characters[id]));
             const enemyIds = get().combatParticipants.filter((id) => Boolean(get().combatEnemies[id]));
             const logs: string[] = [];
+            if (ascensaoDiscount > 0) {
+              logs.push(`${atk.name}: Ascensão Cronal absorveu ${ascensaoDiscount} MP do custo de ${kSkill.name}`);
+            }
             kit.resolveSkill(kSkill.id, {
               attacker: get().characters[atk.id],
               allyIds,
@@ -4685,6 +4954,22 @@ export const usePlatis = create<AppState>()(
                 combatLog: [{ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: r.note }, ...get().combatLog].slice(0, 80),
               });
             }
+          }
+        }
+
+        // Rita — Crônica Temporal: um aliado usou uma habilidade → +1
+        // Crônica (máx. 6). Vale para skill comum ou de kit (id "kit:");
+        // ataque básico não conta. A própria Rita não gera Crônica.
+        if (
+          "raceId" in atk &&
+          (skill || (skillId && String(skillId).startsWith("kit:")))
+        ) {
+          const st = get();
+          const ritaId = findRitaId(
+            st.combatParticipants.map((id) => st.characters[id]),
+          );
+          if (ritaId && ritaId !== atk.id) {
+            ritaOnAllySkillUsed(st.combatPassiveState, ritaId);
           }
         }
 
@@ -4836,7 +5121,7 @@ export const usePlatis = create<AppState>()(
             let tankIdShare: string | null = share.tankId;
 
             const hpBefore = def.current.hp;
-            const applied = applyDamage(def, damageToDef);
+            const applied = applyDamage(def, damageToDef, { paradoxo: ritaParadoxoOpts(get()) });
             {
               const dealt = Math.max(0, hpBefore - applied.ch.current.hp);
               const maxHp = "raceId" in def ? finalStats(def).hp : ((def as { stats?: { hp: number } }).stats?.hp ?? hpBefore);
@@ -4903,7 +5188,7 @@ export const usePlatis = create<AppState>()(
               const mirNote = (res.notes || []).find((n) => String(n).startsWith("MIRROR_REFLECT:"));
               if (mirNote && atk && "raceId" in atk) {
                 const amt = Math.max(1, parseInt(String(mirNote).split(":")[1], 10) || 1);
-                const appliedM = applyDamage(atk, amt);
+                const appliedM = applyDamage(atk, amt, { paradoxo: ritaParadoxoOpts(get()) });
                 get().patchCharacter(atk.id, { current: appliedM.ch.current });
                 res.log.push({ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: def.name+": Espelho devolve "+amt+" em "+atk.name });
               }
@@ -4963,7 +5248,7 @@ export const usePlatis = create<AppState>()(
                 if (pc.classId==="paladino") {
                   const sh = classPaladinoShareDamage(st, pid, def.id, dealt);
                   if (sh.share>0) {
-                    const p2 = applyDamage(pc, sh.share);
+                    const p2 = applyDamage(pc, sh.share, { paradoxo: ritaParadoxoOpts(get()) });
                     get().patchCharacter(pid,{current:p2.ch.current});
                     res.log.push({id:uid("lg"),at:Date.now(),kind:"passive" as const,text:pc.name+" assume "+sh.share+" (Juramento)"});
                     if (sh.note) res.log.push({id:uid("lg"),at:Date.now(),kind:"passive" as const,text:pc.name+": "+sh.note});
@@ -4987,7 +5272,7 @@ export const usePlatis = create<AppState>()(
             if (tankIdShare && tankShare > 0) {
               const tank = get().characters[tankIdShare];
               if (tank) {
-                const tankApplied = applyDamage(tank, tankShare);
+                const tankApplied = applyDamage(tank, tankShare, { paradoxo: ritaParadoxoOpts(get()) });
                 get().patchCharacter(tankIdShare, { current: tankApplied.ch.current });
                 res.log.push({
                   id: uid("lg"),
@@ -5328,7 +5613,11 @@ export const usePlatis = create<AppState>()(
             defender: res.defenderRoll,
             label: `${atk.name} vs ${def.name}`,
           },
-          combatLog: [...res.log, ...s.combatLog].slice(0, 80),
+          // Usa get().combatLog (não o `s` do início da rolagem): os logs
+          // do kit e do bloco "Skill used" são escritos no meio da
+          // rolagem e seriam descartados se o log final partisse do
+          // snapshot inicial (ex.: a linha da Ascensão Cronal da Rita).
+          combatLog: [...res.log, ...get().combatLog].slice(0, 80),
           pendingCounter:
             res.counterAvailable && !defeatedCharacter && !defeatedEnemy
               ? { defenderId: def.id, attackerId: atk.id }
@@ -5479,7 +5768,7 @@ export const usePlatis = create<AppState>()(
 
         if (res.hit && res.damage > 0) {
           if ("raceId" in atk) {
-            const applied = applyDamage(atk, res.damage);
+            const applied = applyDamage(atk, res.damage, { paradoxo: ritaParadoxoOpts(get()) });
             get().patchCharacter(atk.id, { current: applied.ch.current });
           } else {
             const enemy = get().combatEnemies[s.pendingCounter.attackerId];
@@ -6044,6 +6333,7 @@ export const usePlatis = create<AppState>()(
         entities: s.entities,
         hiddenEntities: s.hiddenEntities,
         combatLog: s.combatLog,
+        ritaSummonDay: s.ritaSummonDay,
         combatXpAward: s.combatXpAward,
         chat: s.chat,
         tab: s.tab,
