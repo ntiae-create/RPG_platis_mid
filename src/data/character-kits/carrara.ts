@@ -46,7 +46,7 @@ export const carraraKit: CharacterKit = {
       duration: 1,
       cooldown: 2,
       description:
-        "3 ataques básicos [3d4]: o jogador escolhe um número de 1 a 4; em cada ataque, se o d4 cair nesse número, ele erra. Acertou 1, ainda tem 2; acertou 2, ainda tem 1; errou os 3, não causa dano.",
+        "O jogador escolhe um número de 1 a 4 e o d4 é girado 3 vezes (3 golpes): se cair o número escolhido, ele erra o golpe. Errando 1, ainda tem 2; errando 2, ainda tem 1; errando os 3, não causa dano.",
     },
     {
       id: "carrara-plop",
@@ -59,7 +59,7 @@ export const carraraKit: CharacterKit = {
       duration: 0,
       cooldown: 0,
       description:
-        "Troca de lugar com o alvo escolhido. Pode ser usado até 3 vezes; depois não pode mais ser usado durante o combate.",
+        "Troca de lugar com qualquer pessoa da arena — aliado ou inimigo. Pode ser usado até 3 vezes; depois não pode mais ser usado durante o combate.",
     },
     {
       id: "carrara-batata-quente",
@@ -72,7 +72,7 @@ export const carraraKit: CharacterKit = {
       duration: 9,
       cooldown: 0,
       description:
-        "A batata começa no alvo escolhido: decidida por um d15, usa 4d5 e passa para o alvo mais próximo, sem voltar ao alvo anterior. Dano acumulativo pelas casas passadas; explode em 9 turnos, dano = turno ×3 (só 1x por batalha).",
+        "A batata começa no alvo escolhido e vai passando entre cada inimigo, sem voltar ao alvo anterior: decidida por um d15, usa 4d5. Na rodada 9 de ativação, explode causando dano = turno ×3 (só 1x por batalha).",
     },
   ],
 
@@ -198,7 +198,7 @@ export const carraraKit: CharacterKit = {
       const d15 = rollDie(15);
       const soma4d5 = rollNdS(rollDie, 4, 5);
       // A batata fica no alvo inicial com o status Explosão por 9 turnos
-      // (dano 9 × 3 = 27 na explosão). A passagem ao alvo mais próximo, sem
+      // (dano 9 × 3 = 27 na explosão). A passagem entre cada inimigo, sem
       // voltar ao anterior, não é aplicada pelo kit — o kit não enxerga
       // distâncias no mapa; o mestre passa a batata na mão e o dano
       // acumulativo pelas casas fica por conta dele.
