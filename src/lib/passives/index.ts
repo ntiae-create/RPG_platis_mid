@@ -96,6 +96,8 @@ export {
   classCeifadorOnKill,
   classCeifadorDamageMult,
   classClerigoOnSupport,
+  classClerigoMarkBlessed,
+  classClerigoProtecaoDivina,
   classCavaleiroArmInvestida,
   classCavaleiroConsumeInvestida,
   classNecromanteOnKill,
@@ -394,6 +396,22 @@ export function listPassiveVisuals(
       stacks: e.stacks || undefined,
       maxStacks: e.maxStacks ?? undefined,
       turnsRemaining: e.turnsRemaining ?? undefined,
+    });
+  }
+
+  // Clérigo — Proteção Divina: aliado abençoado (recebeu cura/suporte do
+  // Clérigo) aparece marcado no painel, para o jogador ver quem está coberto.
+  const blessed = state.entries.find(
+    (x) => x.characterId === ch.id && x.id === "class:clerigo:abençoado" && x.active,
+  );
+  if (blessed) {
+    visuals.push({
+      id: "class:clerigo:abençoado",
+      name: "Abençoado",
+      origin: "class",
+      active: true,
+      detail: "Proteção Divina: dano que deixaria ≤20% HP é cortado pela metade",
+      turnsRemaining: blessed.turnsRemaining ?? undefined,
     });
   }
 

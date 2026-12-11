@@ -41,6 +41,8 @@ export {
   classCeifadorOnKill,
   classCeifadorDamageMult,
   classClerigoOnSupport,
+  classClerigoMarkBlessed,
+  classClerigoProtecaoDivina,
   classCavaleiroArmInvestida,
   classCavaleiroConsumeInvestida,
   classNecromanteOnKill,

@@ -57,6 +57,7 @@ import {
   classGuerreiroStanceMods,
   classDefenderStatMods,
   classCeifadorDamageMult,
+  classClerigoProtecaoDivina,
   classBardoHarmoniaDamageMult,
   classBardoHarmoniaDamageTakenMult,
   classTankDamageTakenMult,
@@ -239,6 +240,18 @@ export function resolveEnemyAttack(opts: {
     if (tankT !== 1) {
       damage = Math.round(damage * tankT);
       notes.push(tankT === 0.25 ? "Muralha: −75% dano recebido (HP < 25%)" : "Muralha: −50% dano recebido (HP < 50%)");
+    }
+  }
+
+  // Clérigo — Proteção Divina (PvE): mesmo gancho do PvP. Dano que deixaria
+  // o aliado abençoado com ≤20% de HP é cortado pela metade e consome 1 stack
+  // da bênção. Só vale para defensor personagem ("raceId"); inimigos não têm
+  // classe nem bênção.
+  if (hit && damage > 0 && "raceId" in opts.defender) {
+    const prot = classClerigoProtecaoDivina(passiveState, opts.defender.id, opts.defender.current.hp, dStats.hp, damage);
+    if (prot.mult !== 1) {
+      damage = Math.round(damage * prot.mult);
+      if (prot.note) notes.push(prot.note);
     }
   }
 
@@ -557,6 +570,21 @@ export function resolveAttack(opts: {
       if (taken !== 1) {
         damage = Math.round(damage * taken);
         notes.push("Escamas de Aço −10% físico");
+      }
+      {
+        // Clérigo — Proteção Divina (automática): dano que deixaria o aliado
+        // abençoado com ≤20% de HP é cortado pela metade e consome 1 stack da
+        // bênção do Clérigo que o abençoou. Depois das outras reduções de dano
+        // recebido (Celeste/Harmonia/Tank/Escamas); os bônus aditivos do
+        // atacante (EXTREMISTA, Efeito da Morte, Meditação) somam depois e
+        // não são cobertos — mesmo padrão da redução do Tank.
+        if (damage > 0) {
+          const prot = classClerigoProtecaoDivina(passiveState, opts.defender.id, opts.defender.current.hp, dStats.hp, damage);
+          if (prot.mult !== 1) {
+            damage = Math.round(damage * prot.mult);
+            if (prot.note) notes.push(prot.note);
+          }
+        }
       }
       const sealNote = raceOnHitSeal(passiveState, opts.attacker, opts.defender.id);
       if (sealNote) notes.push(sealNote);

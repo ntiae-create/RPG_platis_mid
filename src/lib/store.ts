@@ -159,6 +159,7 @@ import {
   classBruxoOnSkill,
   classCeifadorOnKill,
   classClerigoOnSupport,
+  classClerigoMarkBlessed,
   classBufferHealerOnSupport,
   classBardoOnSupport,
   classNecromanteOnKill,
@@ -5341,6 +5342,10 @@ export const usePlatis = create<AppState>()(
           if (skill.type === "heal" || skill.type === "buff") {
             if (atk.classId==="clerigo") {
               const r=classClerigoOnSupport(st,atk);
+              // Clérigo — Proteção Divina: quem recebe a cura/suporte fica
+              // marcado como abençoado por 2 turnos (é ele quem a proteção
+              // cobre quando um ataque o deixaria com ≤20% de HP).
+              classClerigoMarkBlessed(st, atk.id, def.id);
               if(r.note) set({combatPassiveState:st,combatLog:[{id:uid("lg"),at:Date.now(),kind:"passive" as const,text:r.note},...get().combatLog].slice(0,80)});
               // B18: os stacks ficam no Clérigo (+1 DEF/+1 RES por stack, §2).
               const defStacks = (r as { def?: number }).def ?? 0;
