@@ -78,13 +78,14 @@ export type CombatResolution = {
   applyBlind?: boolean;
   applyPoison?: boolean;
   applyStun?: boolean;
+  applyFreeze?: boolean;
   restoreMp?: boolean;
   notes: string[];
   log: CombatLogEntry[];
   passiveState?: PassiveCombatState;
 };
 
-function applyCombatStatusStats(
+export function applyCombatStatusStats(
   base: Stats,
   targetId: string,
   effects: StatusEffectInstance[] = [],
@@ -119,7 +120,7 @@ function applyCombatStatusStats(
     .filter((effect) => effect.id === "int")
     .reduce((total, effect) => total + (effect.power ?? 5) * effect.stacks, 0);
   stats.int += intBuffed + 5 * stacks("agile");
-  stats.agi += buffed("agi") + buffed("agile") - 2 * stacks("slow") - stacks("cold");
+  stats.agi += buffed("agi") + buffed("agile") - 2 * stacks("slow") - stacks("cold") - 2 * stacks("resfriado");
 
   for (const key of ["atk", "atkMgc", "def", "res", "int", "agi"] as const) {
     stats[key] = Math.max(0, stats[key]);
@@ -239,6 +240,17 @@ export function resolveEnemyAttack(opts: {
     }
   }
 
+  // Cryomante — Coração Glacial (PvE): mesmo gancho do PvP. As pilhas vivem
+  // no passiveState que a loja passa — sem ele, o estado seria criado vazio
+  // aqui e as pilhas descartadas (resolveEnemyAttack criava um estado vazio
+  // por padrão e não o devolvia). Só vale para atacante personagem.
+  let applyFreeze = false;
+  if (hit && "raceId" in opts.attacker) {
+    const cr = classCryomanteOnHit(passiveState, opts.attacker, opts.defender.id);
+    notes.push(...(cr.notes||[]));
+    if (cr.applyFreeze) { applyFreeze = true; notes.push("Cryomante: aplicar Freeze 1 turno"); }
+  }
+
   if (hit) {
     logs.push(
       log(mult > 1 ? "crit" : "hit", `${opts.attacker.name} acerta ${opts.defender.name} por ${damage} de dano.`),
@@ -258,8 +270,10 @@ export function resolveEnemyAttack(opts: {
     counterAvailable,
     stun: false,
     applyBlind: false,
+    applyFreeze,
     notes,
     log: logs,
+    passiveState,
   };
 }
 
@@ -432,6 +446,7 @@ export function resolveAttack(opts: {
   let applyBlind = false;
   let applyPoison = false;
   let applyStun = false;
+  let applyFreeze = false;
   let restoreMp = false;
 
   if (hit) {
@@ -612,7 +627,9 @@ export function resolveAttack(opts: {
         {
           const cr = classCryomanteOnHit(passiveState, opts.attacker, opts.defender.id);
           notes.push(...(cr.notes||[]));
-          if (cr.applyFreeze) notes.push("Cryomante: aplicar Freeze 1 turno");
+          // Cryomante: a loja consome applyFreeze no defensor (mesmo padrão
+          // do applyBlind/applyStun).
+          if (cr.applyFreeze) { applyFreeze = true; notes.push("Cryomante: aplicar Freeze 1 turno"); }
         }
         {
           const inv = classCavaleiroConsumeInvestida(passiveState, opts.attacker);
@@ -711,6 +728,7 @@ export function resolveAttack(opts: {
     applyBlind,
     applyPoison,
     applyStun,
+    applyFreeze,
     restoreMp,
     notes,
     log: logs,

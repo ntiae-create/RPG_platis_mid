@@ -59,6 +59,14 @@ export const STATUS_EFFECTS: Record<string, StatusEffectDefinition> = {
     description: "-1 AGI por 2 turnos; acumula até 3; com 3 acúmulos aplica Congelamento por 1 turno.",
     maxStacks: 3,
   },
+  resfriado: {
+    id: "resfriado",
+    name: "Resfriado",
+    stateName: "Resfriado",
+    englishName: "Chilled",
+    category: "debuff",
+    description: "-2 AGI por 2 turnos.",
+  },
   slow: {
     id: "slow",
     name: "Lentidão",

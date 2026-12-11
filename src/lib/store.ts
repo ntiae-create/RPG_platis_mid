@@ -4406,7 +4406,7 @@ export const usePlatis = create<AppState>()(
           }
 
           const previousId = currentState.attackerId;
-          const nextStatusEffects = currentState.combatStatusEffects
+          let nextStatusEffects = currentState.combatStatusEffects
             .map((effect) => {
               if (effect.targetId !== previousId || effect.duration === null) {
                 return effect;
@@ -4419,6 +4419,26 @@ export const usePlatis = create<AppState>()(
             .filter(
               (effect) => effect.duration === null || effect.duration > 0
             );
+
+          // Cryomante — Coração Glacial: ao fim do Congelamento causado por
+          // um Cryomante, o alvo entra em Resfriado (−2 AGI, 2 turnos). Só
+          // vale para freeze cuja fonte é um Cryomante (a regra geral Frio
+          // 3→Congelamento não gera Resfriado) e só se o alvo ainda não tem
+          // Resfriado. O freeze expira neste tick quando a duração era 1.
+          if (previousId) {
+            for (const effect of currentState.combatStatusEffects) {
+              if (effect.id !== "freeze" || effect.targetId !== previousId || effect.duration !== 1) continue;
+              const src = effect.sourceId ? (currentState.characters[effect.sourceId] ?? nextCharacters[effect.sourceId]) : undefined;
+              if (!src || src.classId !== "cryomante") continue;
+              if (nextStatusEffects.some((e) => e.id === "resfriado" && e.targetId === previousId && e.stacks > 0)) continue;
+              nextStatusEffects = addStatusEffect(nextStatusEffects, "resfriado", previousId, { sourceId: effect.sourceId, stacks: 1, duration: 2 });
+              const targetName = (nextCharacters[previousId] ?? nextEnemies[previousId])?.name ?? previousId;
+              currentState = {
+                ...currentState,
+                combatLog: [{ id: uid("log"), at: Date.now(), kind: "system" as const, text: `${targetName} entra em Resfriado (−2 AGI, 2 turnos).` }, ...currentState.combatLog].slice(0, 80),
+              };
+            }
+          }
 
           const nextActor = nextCharacters[nextId] ?? nextEnemies[nextId];
           if (!nextActor || nextActor.current.hp <= 0) {
@@ -4946,6 +4966,10 @@ export const usePlatis = create<AppState>()(
               defender: def,
               kind,
               statusEffects: s.combatStatusEffects,
+              // Cryomante: as pilhas de Congelamento vivem no passiveState —
+              // sem passar o estado da loja, o resolver criaria um vazio e
+              // as pilhas seriam descartadas a cada ataque.
+              passiveState: s.combatPassiveState,
             });
         if (res.passiveState) {
           set({ combatPassiveState: res.passiveState });
@@ -5597,6 +5621,24 @@ export const usePlatis = create<AppState>()(
               get().applyCombatStatusEffect("stun", def.id, { duration: 1, sourceId: atk.id });
             }
 
+            // Cryomante — Coração Glacial: 3 Congelamentos → Congelado 1 turno.
+            // A janela sem novo Congelamento é marcada na entrada
+            // class:cryomante:resfriado (3 ticks no início dos turnos do alvo:
+            // desativa no início do 3º turno dele — o Resfriado ainda cobre
+            // esse turno, e o próximo turno do Cryomante só chega depois que
+            // ele expira, então não há brecha nem turno extra bloqueado). O
+            // efeito Resfriado em si (−2 AGI, 2 turnos) é aplicado em
+            // nextTurn, ao fim do Congelamento. Enquanto a entrada estiver
+            // ativa, o corpo não acumula novos Congelamentos.
+            if (res.applyFreeze) {
+              get().applyCombatStatusEffect("freeze", def.id, { duration: 1, sourceId: atk.id });
+              const st = get().combatPassiveState;
+              if (!st.entries.some((e) => e.characterId === def.id && e.id === "class:cryomante:resfriado")) {
+                st.entries.push({ id: "class:cryomante:resfriado", characterId: def.id, origin: "class", name: "Resfriado", stacks: 0, maxStacks: 1, turnsRemaining: 3, active: true, meta: {} });
+                set({ combatPassiveState: st });
+              }
+            }
+
             // Mago: ao consumir o Octagrama, restaura 100% do MP.
             if (res.restoreMp && "raceId" in atk && atk.classId === "mago") {
               const magoNow = get().characters[atk.id];
@@ -5644,6 +5686,17 @@ export const usePlatis = create<AppState>()(
                   },
                 },
               });
+              // Cryomante — Coração Glacial no inimigo (PvE): mesmo consumo
+              // do ramo de personagem — freeze 1 turno + janela de Resfriado
+              // (3 ticks; ver o comentário no ramo de personagem).
+              if (res.applyFreeze) {
+                get().applyCombatStatusEffect("freeze", enemy.id, { duration: 1, sourceId: atk.id });
+                const st = get().combatPassiveState;
+                if (!st.entries.some((e) => e.characterId === enemy.id && e.id === "class:cryomante:resfriado")) {
+                  st.entries.push({ id: "class:cryomante:resfriado", characterId: enemy.id, origin: "class", name: "Resfriado", stacks: 0, maxStacks: 1, turnsRemaining: 3, active: true, meta: {} });
+                  set({ combatPassiveState: st });
+                }
+              }
             }
           }
         }
