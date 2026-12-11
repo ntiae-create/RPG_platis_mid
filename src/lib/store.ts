@@ -192,7 +192,7 @@ import {
   raceDoppelCanAssimilate,
   isNaturalTerrain,
   raceVampireLifestealMult,
-  classTankAllyDefBonus,
+  classTankDamageTakenMult,
   classGuerreiroSetStance,
   classMarioneteSetLink,
   classDomadorSetBond,
@@ -5536,13 +5536,24 @@ export const usePlatis = create<AppState>()(
             if (tankIdShare && tankShare > 0) {
               const tank = get().characters[tankIdShare];
               if (tank) {
-                const tankApplied = applyDamage(tank, tankShare, { paradoxo: ritaParadoxoOpts(get()) });
+                // Muralha: a parcela assumida é dano que o Tank RECEBE — vale
+                // a redução pelo HP atual dele, antes de sofrer a parcela.
+                // Ordem: primeiro a divisão (50% do dano que chegaria no
+                // aliado), depois a redução do Tank sobre a parte dele. A
+                // parte do aliado não é reduzida (ele não é Tank) e a parcela
+                // do Tank não volta a ser dividida — cada redução vale uma
+                // única vez, sobre o dano que cada um recebe.
+                const tankMult = classTankDamageTakenMult(tank, finalStats(tank).hp);
+                const reducedShare = Math.round(tankShare * tankMult);
+                const tankApplied = applyDamage(tank, reducedShare, { paradoxo: ritaParadoxoOpts(get()) });
                 get().patchCharacter(tankIdShare, { current: tankApplied.ch.current });
                 res.log.push({
                   id: uid("lg"),
                   at: Date.now(),
                   kind: "passive" as const,
-                  text: `${tank.name} (Muralha) assume ${tankShare} de dano de ${def.name}`,
+                  text: tankMult !== 1
+                    ? `${tank.name} (Muralha) assume ${reducedShare} de dano de ${def.name} (${tankShare} reduzido — HP < ${tankMult === 0.25 ? "25" : "50"}%)`
+                    : `${tank.name} (Muralha) assume ${tankShare} de dano de ${def.name}`,
                 });
               }
             }

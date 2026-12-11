@@ -57,6 +57,7 @@ import {
   classCeifadorDamageMult,
   classBardoHarmoniaDamageMult,
   classBardoHarmoniaDamageTakenMult,
+  classTankDamageTakenMult,
   classBufaoExtremistBonusDamage,
   classBufaoAgiBonus,
   type PassiveCombatState,
@@ -223,8 +224,20 @@ export function resolveEnemyAttack(opts: {
   const mult = hit ? critMult(attackerRoll) : 1;
   const sides = Math.max(1, opts.kind === "magical" ? aStats.atkMgc : aStats.atk);
   const damageDie = hit ? rollDie(sides) : 0;
-  const damage = hit ? Math.round(damageDie * mult) : 0;
+  let damage = hit ? Math.round(damageDie * mult) : 0;
   const counterAvailable = defenderRoll >= 17 && defenderRoll > attackerRoll;
+
+  // Tank — Muralha: primeiro gancho de classe no PvE. Quanto menos HP, menos
+  // dano recebido (tier pelo HP atual do defensor antes do dano; dStats.hp é
+  // o HP máximo). Só vale para defensor personagem ("raceId"); inimigos não
+  // têm classe. Função pura, sem mutação de estado.
+  if (hit && damage > 0 && "raceId" in opts.defender) {
+    const tankT = classTankDamageTakenMult(opts.defender, dStats.hp);
+    if (tankT !== 1) {
+      damage = Math.round(damage * tankT);
+      notes.push(tankT === 0.25 ? "Muralha: −75% dano recebido (HP < 25%)" : "Muralha: −50% dano recebido (HP < 50%)");
+    }
+  }
 
   if (hit) {
     logs.push(
@@ -476,6 +489,15 @@ export function resolveAttack(opts: {
         if (opts.bardoId) {
           const harT = classBardoHarmoniaDamageTakenMult(passiveState, opts.bardoId);
           if (harT !== 1) { damage = Math.round(damage * harT); notes.push("Harmonia: −20% dano recebido"); }
+        }
+      }
+      {
+        // Tank — Muralha: quanto menos HP, menos dano recebido. O tier é
+        // pelo HP atual do defensor antes do dano (dStats.hp é o HP máximo).
+        const tankT = classTankDamageTakenMult(opts.defender, dStats.hp);
+        if (tankT !== 1) {
+          damage = Math.round(damage * tankT);
+          notes.push(tankT === 0.25 ? "Muralha: −75% dano recebido (HP < 25%)" : "Muralha: −50% dano recebido (HP < 50%)");
         }
       }
       {

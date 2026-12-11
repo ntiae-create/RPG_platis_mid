@@ -43,7 +43,7 @@ const rows: Row[] = [
     primary: "def",
     bonus: { hp: 10, est: 5, def: 6, res: 2, atk: 1 },
     passive: "Muralha",
-    desc: "Quando um aliado próximo recebe dano, o Tank pode assumir 50% desse dano. Enquanto estiver na linha de frente, aliados próximos recebem +3 DEF.",
+    desc: "Quando um aliado próximo recebe dano, o Tank pode assumir 50% desse dano. Quanto menos HP o Tank tiver, menos dano ele sofre: abaixo de 50% do HP máximo sofre metade do dano; abaixo de 25%, sofre só 25% do dano.",
   },
 
   {

@@ -80,7 +80,7 @@ export {
   classPugilistaReset,
   classGuerreiroStanceMods,
   classGuerreiroSetStance,
-  classTankAllyDefBonus,
+  classTankDamageTakenMult,
   classMongeOnHit,
   classDuelistaOnHit,
   classGladiadorSetAdversary,
@@ -315,7 +315,7 @@ export function listPassiveVisuals(
         name: "Muralha",
         origin: "class",
         active: true,
-        detail: "50% dano de aliado próximo · +3 DEF linha de frente",
+        detail: "Assume 50% do dano de aliado próximo · −50% dano com HP < 50% · −75% com HP < 25%",
       });
     } else if (cls.id === "monge") {
       const e = state.entries.find(

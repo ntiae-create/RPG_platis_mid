@@ -22,7 +22,7 @@ export {
   classPugilistaReset,
   classGuerreiroStanceMods,
   classGuerreiroSetStance,
-  classTankAllyDefBonus,
+  classTankDamageTakenMult,
   classBufaoExtremistBonusDamage,
   classMongeOnHit,
 } from "./class-rules-a";
