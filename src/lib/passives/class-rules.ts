@@ -62,6 +62,7 @@ export {
   classEspadachimDamageMult,
   classXamaOnHit,
   classRunomanteOnSkill,
+  classRunomanteConsumeDeath,
   classDancarinoOnHit,
   classBatedorDamageMult,
   classCavaleiroCelesteCombatStart,

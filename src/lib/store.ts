@@ -154,6 +154,7 @@ import {
   classOraculoCombatStart,
   classElementalistaOnSkill,
   classAlquimistaSombrioOnSkill,
+  classRunomanteOnSkill,
   classBruxoOnSkill,
   classCeifadorOnKill,
   classClerigoOnSupport,
@@ -5134,6 +5135,16 @@ export const usePlatis = create<AppState>()(
           }
           if (atk.classId === "elementalista") {
             const r = classElementalistaOnSkill(st, atk, atk.affinityId);
+            if (r.note) set({combatPassiveState:st,combatLog:[{id:uid("lg"),at:Date.now(),kind:"passive" as const,text:r.note},...get().combatLog].slice(0,80)});
+            if (r.mult!==1) res.damage=Math.round(res.damage*r.mult);
+          }
+          // Runomante — Runa Primordial: cada skill de afinidade diferente
+          // da anterior concede +1 runa (+2% de dano por runa, máx. +16%).
+          // A afinidade é a DA SKILL (skill.affinity), não a do personagem.
+          // Ao completar as 8, o próximo ataque/habilidade ganha o Efeito
+          // da Morte (consumido no cálculo de dano, em combat.ts).
+          if (atk.classId === "runomante") {
+            const r = classRunomanteOnSkill(st, atk, skill.affinity);
             if (r.note) set({combatPassiveState:st,combatLog:[{id:uid("lg"),at:Date.now(),kind:"passive" as const,text:r.note},...get().combatLog].slice(0,80)});
             if (r.mult!==1) res.damage=Math.round(res.damage*r.mult);
           }

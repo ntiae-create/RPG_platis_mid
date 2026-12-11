@@ -19,6 +19,7 @@ import {
   classAttackerStatMods,
   classAssassinDamageMult,
   classMagoConsumePrime,
+  classRunomanteConsumeDeath,
   classBufaoConsumeExtremist,
   raceUmbralOnHit,
   raceKitsuneOnAttack,
@@ -249,6 +250,14 @@ export function resolveEnemyAttack(opts: {
     const cr = classCryomanteOnHit(passiveState, opts.attacker, opts.defender.id);
     notes.push(...(cr.notes||[]));
     if (cr.applyFreeze) { applyFreeze = true; notes.push("Cryomante: aplicar Freeze 1 turno"); }
+  }
+
+  // Runomante — Efeito da Morte (PvE): mesmo gancho do PvP. Aditivo, depois
+  // da redução do Tank, então a redução não vale sobre essa parcela. Só vale
+  // para atacante personagem ("raceId"); inimigos não têm classe.
+  if (hit && "raceId" in opts.attacker) {
+    const death = classRunomanteConsumeDeath(passiveState, opts.attacker, opts.defender.current.hp);
+    if (death.bonus > 0) { damage += death.bonus; if (death.note) notes.push(death.note); }
   }
 
   if (hit) {
@@ -680,6 +689,15 @@ export function resolveAttack(opts: {
           const extra = classBufaoExtremistBonusDamage(aStats.atk);
           damage += extra;
           notes.push(`EXTREMISTA: +${extra} dano (ATK)`);
+        }
+        {
+          // Runomante: Efeito da Morte — 30% do HP atual do alvo no próximo
+          // ataque ou habilidade, consome as 8 runas. Aditivo, depois dos
+          // multiplicadores de dano recebido (Tank/Celeste/Harmonia), então
+          // a redução do defensor não vale sobre essa parcela (mesmo padrão
+          // do EXTREMISTA logo acima). Só consome em acerto.
+          const death = classRunomanteConsumeDeath(passiveState, opts.attacker, opts.defender.current.hp);
+          if (death.bonus > 0) { damage += death.bonus; if (death.note) notes.push(death.note); }
         }
       }
     }
