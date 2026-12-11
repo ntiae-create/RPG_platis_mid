@@ -169,6 +169,8 @@ export function resolveEnemyAttack(opts: {
   statusEffects?: StatusEffectInstance[];
   attackerRoll?: number;
   defenderRoll?: number;
+  /** Id do Bardo aliado vivo, quando houver (a Harmonia vive nele). */
+  bardoId?: string | null;
   passiveState?: ReturnType<typeof emptyPassiveState>;
 }): CombatResolution {
   const passiveState = opts.passiveState ?? emptyPassiveState();
@@ -243,6 +245,14 @@ export function resolveEnemyAttack(opts: {
     }
   }
 
+  // Bardo — Harmonia (PvE): +20% de resistência aos aliados (×0,8 no dano
+  // recebido). Mesmo gancho do PvP. Só vale para defensor personagem
+  // ("raceId"); inimigos não têm classe nem Harmonia.
+  if (hit && damage > 0 && "raceId" in opts.defender && opts.bardoId) {
+    const harT = classBardoHarmoniaDamageTakenMult(passiveState, opts.bardoId);
+    if (harT !== 1) { damage = Math.round(damage * harT); notes.push("Harmonia: −20% dano recebido"); }
+  }
+
   // Clérigo — Proteção Divina (PvE): mesmo gancho do PvP. Dano que deixaria
   // o aliado abençoado com ≤20% de HP é cortado pela metade e consome 1 stack
   // da bênção. Só vale para defensor personagem ("raceId"); inimigos não têm
@@ -284,6 +294,13 @@ export function resolveEnemyAttack(opts: {
     const mon = classMongeOnHit(passiveState, opts.attacker, opts.kind);
     if (mon.damageMult && mon.damageMult !== 1) damage = Math.round(damage * mon.damageMult);
     if (mon.note) notes.push(mon.note);
+  }
+
+  // Bardo — Harmonia (PvE): +20% de dano aos aliados. Mesmo gancho do PvP.
+  // Só vale para atacante personagem ("raceId"); inimigos não têm classe.
+  if (hit && "raceId" in opts.attacker && opts.bardoId) {
+    const hb = classBardoHarmoniaDamageMult(passiveState, opts.bardoId);
+    if (hb.mult !== 1) { damage = Math.round(damage * hb.mult); if (hb.note) notes.push(hb.note); }
   }
 
   // Monge — Meditação (PvE): mesmo gancho do PvP. +20% do ATK de dano

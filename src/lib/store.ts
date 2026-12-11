@@ -5162,6 +5162,9 @@ export const usePlatis = create<AppState>()(
               // sem passar o estado da loja, o resolver criaria um vazio e
               // as pilhas seriam descartadas a cada ataque.
               passiveState: s.combatPassiveState,
+              // Bardo: a Harmonia vive no Bardo aliado vivo (mesmo id do
+              // PvP — sem ele, a Harmonia não valia no PvE).
+              bardoId: harmonyBardoId,
             });
         if (res.passiveState) {
           set({ combatPassiveState: res.passiveState });
@@ -5367,23 +5370,27 @@ export const usePlatis = create<AppState>()(
             if (atk.classId==="bardo") {
               const r=classBardoOnSupport(st,atk);
               if(r.note) set({combatPassiveState:st,combatLog:[{id:uid("lg"),at:Date.now(),kind:"passive" as const,text:r.note},...get().combatLog].slice(0,80)});
-              // B18: +1 em todos os atributos por stack nos aliados alvo da
-              // habilidade (efeitos com power: 1, duração 2 turnos, §2). O
-              // alvo da habilidade é `def` (neste caminho a skill tem um só
-              // alvo; em área, o alvo escolhido representa os aliados).
-              if (get().characters[def.id]) {
-                const attrs = r as { atk?: number; atkMgc?: number; def?: number; res?: number; agi?: number; int?: number };
-                const bardoAttrs: [string, number | undefined][] = [
-                  ["atk", attrs.atk],
-                  ["atk_mgc", attrs.atkMgc],
-                  ["def", attrs.def],
-                  ["res", attrs.res],
-                  ["agi", attrs.agi],
-                  ["int", attrs.int],
-                ];
+              // Bardo — Sinfonia: a área de influência é TODOS os aliados
+              // (decisão do Jota, 11/12/2026). Quando o Bardo usa uma
+              // habilidade de suporte, o stack (+1 em todos os atributos
+              // por stack, efeitos com power: 1, duração 2 turnos, §2)
+              // vai para todos os personagens aliados em combate — o
+              // próprio Bardo incluído — não importa se a skill foi de
+              // alvo único ou em área. Inimigos (combatEnemies) ficam fora.
+              const bardoAllyIds = get().combatParticipants.filter((id) => Boolean(get().characters[id]));
+              const attrs = r as { atk?: number; atkMgc?: number; def?: number; res?: number; agi?: number; int?: number };
+              const bardoAttrs: [string, number | undefined][] = [
+                ["atk", attrs.atk],
+                ["atk_mgc", attrs.atkMgc],
+                ["def", attrs.def],
+                ["res", attrs.res],
+                ["agi", attrs.agi],
+                ["int", attrs.int],
+              ];
+              for (const allyId of bardoAllyIds) {
                 for (const [effectId, value] of bardoAttrs) {
                   if ((value ?? 0) > 0) {
-                    get().applyCombatStatusEffect(effectId, def.id, { sourceId: atk.id, stacks: value, duration: 2, power: 1 });
+                    get().applyCombatStatusEffect(effectId, allyId, { sourceId: atk.id, stacks: value, duration: 2, power: 1 });
                   }
                 }
               }
