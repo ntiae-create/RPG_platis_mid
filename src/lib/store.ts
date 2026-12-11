@@ -5879,6 +5879,28 @@ export const usePlatis = create<AppState>()(
               res.log.push({ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `${atk.name}: Octagrama Arcano — ${res.magoVisualEffects.join(", ")}` });
             }
 
+            // Druida — Comunhão Natural: aos 3 stacks de Natureza, cura 10%
+            // do HP máx + 10% do MP máx do Druida e +2 INT por 2 turnos
+            // (status "int" com power 2 — mesmo padrão do Bardo, que usa
+            // power 1 para +1; §2). Vai para o log visível como as outras
+            // notas de passiva.
+            if (res.druidaComunhao && "raceId" in atk && atk.classId === "druida") {
+              const druidaNow = get().characters[atk.id];
+              if (druidaNow) {
+                const maxHp = finalStats(druidaNow).hp;
+                const maxMp = finalStats(druidaNow).mp;
+                get().patchCharacter(atk.id, {
+                  current: {
+                    ...druidaNow.current,
+                    hp: Math.min(maxHp, druidaNow.current.hp + Math.floor(maxHp * 0.10)),
+                    mp: Math.min(maxMp, druidaNow.current.mp + Math.floor(maxMp * 0.10)),
+                  },
+                });
+                get().applyCombatStatusEffect("int", atk.id, { sourceId: atk.id, stacks: 1, duration: 2, power: 2 });
+                res.log.push({ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `${atk.name}: Comunhão com a Natureza — +10% HP, +10% MP, +2 INT (2 turnos)` });
+              }
+            }
+
             {
               const st = get().combatPassiveState;
               const maybe = raceDoppelTryRestore(st, get().characters[def.id] ?? applied.ch);
@@ -5941,6 +5963,25 @@ export const usePlatis = create<AppState>()(
               }
               if (res.magoVisualEffects?.length) {
                 res.log.push({ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `${atk.name}: Octagrama Arcano — ${res.magoVisualEffects.join(", ")}` });
+              }
+
+              // Druida — Comunhão Natural no inimigo (PvE): mesmo consumo
+              // do ramo de personagem — cura 10% HP/MP + +2 INT (2 turnos).
+              if (res.druidaComunhao && "raceId" in atk && atk.classId === "druida") {
+                const druidaNow = get().characters[atk.id];
+                if (druidaNow) {
+                  const maxHp = finalStats(druidaNow).hp;
+                  const maxMp = finalStats(druidaNow).mp;
+                  get().patchCharacter(atk.id, {
+                    current: {
+                      ...druidaNow.current,
+                      hp: Math.min(maxHp, druidaNow.current.hp + Math.floor(maxHp * 0.10)),
+                      mp: Math.min(maxMp, druidaNow.current.mp + Math.floor(maxMp * 0.10)),
+                    },
+                  });
+                  get().applyCombatStatusEffect("int", atk.id, { sourceId: atk.id, stacks: 1, duration: 2, power: 2 });
+                  res.log.push({ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `${atk.name}: Comunhão com a Natureza — +10% HP, +10% MP, +2 INT (2 turnos)` });
+                }
               }
             }
           }

@@ -37,6 +37,7 @@ import {
   classAnatomistaOnHit,
   classCryomanteOnHit,
   classDruidaStatMods,
+  classDruidaOnHit,
   classLanceiroStatMods,
   classGladiadorStatMods,
   classGladiadorOnHit,
@@ -85,6 +86,8 @@ export type CombatResolution = {
   /** Mago: efeito visual do Octagrama (só o da afinidade do próprio Mago), registrado pela loja no log visível. Sem duração, sem debuff. */
   magoVisualEffects?: string[];
   restoreMp?: boolean;
+  /** Druida: a Comunhão Natural disparou (3 stacks de Natureza) — a loja consome: cura 10% do HP máx + 10% do MP máx e +2 INT por 2 turnos. */
+  druidaComunhao?: boolean;
   notes: string[];
   log: CombatLogEntry[];
   passiveState?: PassiveCombatState;
@@ -278,6 +281,18 @@ export function resolveEnemyAttack(opts: {
     if (cr.applyFreeze) { applyFreeze = true; notes.push("Cryomante: aplicar Freeze 1 turno"); }
   }
 
+  // Druida — Comunhão Natural (PvE): ataques básicos e skills que acertam
+  // dão +1 stack de Natureza; aos 3, a Comunhão dispara (a loja consome:
+  // cura 10% do HP máx + 10% do MP máx e +2 INT por 2 turnos). "Natureza"
+  // é só o nome do stack (decisão do Jota, 11/12/2026). Só vale para
+  // atacante personagem ("raceId"); inimigos não têm classe.
+  let druidaComunhao = false;
+  if (hit && "raceId" in opts.attacker) {
+    const dr = classDruidaOnHit(passiveState, opts.attacker);
+    notes.push(...(dr.notes||[]));
+    if (dr.comunhao) druidaComunhao = true;
+  }
+
   // Runomante — Efeito da Morte (PvE): mesmo gancho do PvP. Aditivo, depois
   // da redução do Tank, então a redução não vale sobre essa parcela. Só vale
   // para atacante personagem ("raceId"); inimigos não têm classe.
@@ -353,6 +368,7 @@ export function resolveEnemyAttack(opts: {
     applyFreeze,
     magoVisualEffects,
     restoreMp,
+    druidaComunhao,
     notes,
     log: logs,
     passiveState,
@@ -531,6 +547,7 @@ export function resolveAttack(opts: {
   let applyFreeze = false;
   let magoVisualEffects: string[] | undefined;
   let restoreMp = false;
+  let druidaComunhao = false;
 
   if (hit) {
     if (opts.skill && (opts.skill.type === "ataque" || opts.skill.type === "ataque-magico")) {
@@ -733,6 +750,13 @@ export function resolveAttack(opts: {
           if (cr.applyFreeze) { applyFreeze = true; notes.push("Cryomante: aplicar Freeze 1 turno"); }
         }
         {
+          // Druida — Comunhão Natural (PvP): mesmo gancho do PvE. A loja
+          // consome druidaComunhao (cura 10% HP/MP + +2 INT por 2 turnos).
+          const dr = classDruidaOnHit(passiveState, opts.attacker);
+          notes.push(...(dr.notes||[]));
+          if (dr.comunhao) druidaComunhao = true;
+        }
+        {
           const inv = classCavaleiroConsumeInvestida(passiveState, opts.attacker);
           if (inv.mult !== 1) { damage = Math.round(damage * inv.mult); if (inv.note) notes.push(inv.note); }
         }
@@ -849,6 +873,7 @@ export function resolveAttack(opts: {
     applyFreeze,
     magoVisualEffects,
     restoreMp,
+    druidaComunhao,
     notes,
     log: logs,
     passiveState,

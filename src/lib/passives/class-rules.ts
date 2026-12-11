@@ -36,6 +36,7 @@ export {
   classGladiadorStatMods,
   classLanceiroStatMods,
   classDruidaStatMods,
+  classDruidaOnHit,
   classCryomanteOnHit,
   classAnatomistaOnHit,
   classCeifadorOnKill,
