@@ -278,6 +278,7 @@ export function CombatPanel() {
   const setCombatArena = usePlatis((s) => s.setCombatArena);
   const setWarriorStance = usePlatis((s) => s.setWarriorStance);
   const armCavaleiroInvestida = usePlatis((s) => s.armCavaleiroInvestida);
+  const meditateMonge = usePlatis((s) => s.meditateMonge);
   const setGladiadorAdversary = usePlatis((s) => s.setGladiadorAdversary);
   const setArtificeProject = usePlatis((s) => s.setArtificeProject);
   const tryCronomanteRewind = usePlatis((s) => s.tryCronomanteRewind);
@@ -913,6 +914,11 @@ const nextTurn = usePlatis((s) => s.nextTurn);
             {attacker && "classId" in attacker && attacker.classId === "cavaleiro" && (
               <Button size="sm" variant="secondary" type="button" disabled={!combatActive} onClick={() => armCavaleiroInvestida(attacker.id)}>
                 Armar Investida
+              </Button>
+            )}
+            {attacker && "classId" in attacker && attacker.classId === "monge" && (
+              <Button size="sm" variant="secondary" type="button" disabled={!combatActive} onClick={() => meditateMonge(attacker.id)}>
+                Meditar (adiar turno)
               </Button>
             )}
             {attacker && "classId" in attacker && attacker.classId === "gladiador" && defender && (

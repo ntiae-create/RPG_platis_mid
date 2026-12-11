@@ -42,6 +42,7 @@ import {
   classGladiadorOnHit,
   classDuelistaOnHit,
   classMongeOnHit,
+  classMongeConsumeMeditacao,
   classAlquimistaSombrioOnSkill,
   classElementalistaOnSkill,
   classBruxoOnSkill,
@@ -258,6 +259,26 @@ export function resolveEnemyAttack(opts: {
   if (hit && "raceId" in opts.attacker) {
     const death = classRunomanteConsumeDeath(passiveState, opts.attacker, opts.defender.current.hp);
     if (death.bonus > 0) { damage += death.bonus; if (death.note) notes.push(death.note); }
+  }
+
+  // Monge — Disciplina (PvE): os acertos contam para as pilhas e o Estado
+  // de Disciplina (+20% dano físico) vale aqui também — antes, a passiva
+  // só funcionava no PvP. Só o multiplicador e a nota valem: o agi/def do
+  // retorno chega tarde demais para o dano (B16) e o +1 AGI por stack do
+  // agregador não roda neste resolver (gap pré-existente de todos os mods
+  // de classe do atacante no PvE). Só vale para atacante personagem.
+  if (hit && "raceId" in opts.attacker) {
+    const mon = classMongeOnHit(passiveState, opts.attacker, opts.kind);
+    if (mon.damageMult && mon.damageMult !== 1) damage = Math.round(damage * mon.damageMult);
+    if (mon.note) notes.push(mon.note);
+  }
+
+  // Monge — Meditação (PvE): mesmo gancho do PvP. +20% do ATK de dano
+  // adicional no próximo ataque após meditar; consome o efeito. Aditivo,
+  // depois da redução do Tank. Só consome em acerto.
+  if (hit && "raceId" in opts.attacker) {
+    const med = classMongeConsumeMeditacao(passiveState, opts.attacker, aStats.atk);
+    if (med.bonus > 0) { damage += med.bonus; if (med.note) notes.push(med.note); }
   }
 
   if (hit) {
@@ -698,6 +719,14 @@ export function resolveAttack(opts: {
           // do EXTREMISTA logo acima). Só consome em acerto.
           const death = classRunomanteConsumeDeath(passiveState, opts.attacker, opts.defender.current.hp);
           if (death.bonus > 0) { damage += death.bonus; if (death.note) notes.push(death.note); }
+        }
+        {
+          // Monge — Meditação: +20% do ATK de dano adicional no próximo
+          // ataque após meditar; consome o efeito. Aditivo, depois das
+          // reduções de dano recebido (mesmo padrão do Efeito da Morte
+          // acima). Só consome em acerto.
+          const med = classMongeConsumeMeditacao(passiveState, opts.attacker, aStats.atk);
+          if (med.bonus > 0) { damage += med.bonus; if (med.note) notes.push(med.note); }
         }
       }
     }

@@ -155,6 +155,7 @@ import {
   classElementalistaOnSkill,
   classAlquimistaSombrioOnSkill,
   classRunomanteOnSkill,
+  classMongeArmMeditacao,
   classBruxoOnSkill,
   classCeifadorOnKill,
   classClerigoOnSupport,
@@ -513,6 +514,8 @@ type AppState = {
   setCombatArena: (arenaId: string) => void;
   setWarriorStance: (characterId: string, stance: "ofensiva" | "defensiva" | "mobilidade") => void;
   armCavaleiroInvestida: (characterId: string) => void;
+  /** Monge — Meditação: adia o turno (perde a vez, ataca no fim da rodada com +20% do ATK). */
+  meditateMonge: (characterId: string) => void;
   setGladiadorAdversary: (characterId: string, targetId: string) => void;
   setArtificeProject: (characterId: string, tier: 1 | 2 | 3) => void;
   tryCronomanteRewind: (characterId: string, targetId: string) => void;
@@ -3695,6 +3698,32 @@ export const usePlatis = create<AppState>()(
         });
       },
 
+      // Monge — Meditação (decisão do Jota, 11/12/2026): adiar o turno. Na
+      // vez dele o Monge abre mão de atacar para meditar; o ataque acontece
+      // no fim da rodada, ainda na mesma rodada, com +20% do ATK (a flag é
+      // consumida pelo ataque adiado em nextTurn). Só vale no combate
+      // normal, na vez do Monge, vivo e sem efeito incapacitante.
+      meditateMonge: (characterId) => {
+        const s = get();
+        if (!s.combatActive || s.combatMode !== "normal") return;
+        const ch = s.characters[characterId];
+        if (!ch || ch.classId !== "monge" || ch.current.hp <= 0) return;
+        if (s.attackerId !== characterId) return;
+        const blocked = s.combatStatusEffects.some(
+          (effect) =>
+            effect.targetId === characterId && effect.stacks > 0 &&
+            ["stun", "freeze", "immobilize"].includes(effect.id),
+        );
+        if (blocked) return;
+        const st = { ...s.combatPassiveState, entries: s.combatPassiveState.entries.map((e) => ({ ...e, meta: { ...e.meta } })) };
+        classMongeArmMeditacao(st, ch, s.defenderId);
+        set({
+          combatPassiveState: st,
+          combatLog: [{ id: uid("lg"), at: Date.now(), kind: "system" as const, text: `${ch.name} medita — turno adiado: ataca no fim da rodada (+20% do ATK).` }, ...s.combatLog].slice(0, 80),
+        });
+        get().nextTurn();
+      },
+
       setGladiadorAdversary: (characterId, targetId) => {
         const s = get();
         const ch = s.characters[characterId];
@@ -4050,7 +4079,7 @@ export const usePlatis = create<AppState>()(
           }
         }
 
-        const aliveParticipants = initial.combatParticipants.filter((id) => {
+        let aliveParticipants = initial.combatParticipants.filter((id) => {
           const character = initial.characters[id];
           const enemy = initial.combatEnemies[id];
           return Boolean(
@@ -4059,12 +4088,151 @@ export const usePlatis = create<AppState>()(
           );
         });
 
-        const turnOrder = (initial.combatOrder.length > 0
+        let turnOrder = (initial.combatOrder.length > 0
           ? initial.combatOrder
           : aliveParticipants
         ).filter((id) => aliveParticipants.includes(id));
 
         if (turnOrder.length === 0) return;
+
+        // Monge — Meditação: executa os ataques adiados no fim da rodada.
+        // Retorna false se o combate terminou no meio (o nextTurn aborta).
+        // O ponteiro de turno (attackerId/combatTurnIndex) é restaurado ao
+        // final: o rollCombat o move para o Monge, e o loop do nextTurn
+        // precisa avançar a partir do ator cuja vez acabou — sem isso o
+        // tick de durações do turno anterior miraria o Monge e a ordem
+        // andaria errado.
+        const runDelayedMongeAttacks = (): boolean => {
+          const s0 = get();
+          if (!s0.combatActive) return false;
+          const armed = s0.combatPassiveState.entries.filter(
+            (e) => e.id === "class:monge:meditacao" && e.active,
+          );
+          if (armed.length === 0) return true;
+          const prevAttackerId = s0.attackerId;
+          const prevTurnIndex = s0.combatTurnIndex;
+          const prevDefenderId = s0.defenderId;
+          const order = s0.combatOrder.length > 0 ? s0.combatOrder : s0.combatParticipants;
+          const sorted = [...armed].sort(
+            (a, b) => order.indexOf(a.characterId) - order.indexOf(b.characterId),
+          );
+          const noteLog = (text: string) => {
+            set({
+              combatLog: [{ id: uid("lg"), at: Date.now(), kind: "system" as const, text }, ...get().combatLog].slice(0, 80),
+            });
+          };
+          const clearFlag = (characterId: string) => {
+            const cur = get();
+            const st = {
+              ...cur.combatPassiveState,
+              entries: cur.combatPassiveState.entries.map((e) => ({ ...e, meta: { ...e.meta } })),
+            };
+            const flag = st.entries.find(
+              (e) => e.characterId === characterId && e.id === "class:monge:meditacao",
+            );
+            if (flag) {
+              flag.active = false;
+              set({ combatPassiveState: st });
+            }
+          };
+          for (const entry of sorted) {
+            const cur = get();
+            if (!cur.combatActive) return false;
+            const monk = cur.characters[entry.characterId];
+            if (!monk || monk.current.hp <= 0) {
+              clearFlag(entry.characterId);
+              continue;
+            }
+            const blocked = cur.combatStatusEffects.some(
+              (effect) =>
+                effect.targetId === monk.id && effect.stacks > 0 &&
+                ["stun", "freeze", "immobilize"].includes(effect.id),
+            );
+            if (blocked) {
+              clearFlag(entry.characterId);
+              noteLog(`${monk.name} está incapacitado: a Meditação se perde.`);
+              continue;
+            }
+            // Alvo: o escolhido ao meditar (se vivo) → o defensor
+            // selecionado agora (se vivo e não for o próprio Monge) → o
+            // primeiro inimigo vivo (só existe em combate normal contra
+            // inimigos; no PvP o alvo é sempre explícito — nunca escolhe
+            // um aliado sozinho).
+            const alive = (id: string | null) => {
+              if (!id) return null;
+              const ch = cur.characters[id];
+              if (ch && ch.current.hp > 0) return ch;
+              const en = cur.combatEnemies[id];
+              if (en && en.current.hp > 0) return en;
+              return null;
+            };
+            let target = alive(
+              typeof entry.meta?.targetId === "string" ? entry.meta.targetId : null,
+            );
+            if (!target && cur.defenderId && cur.defenderId !== monk.id) {
+              target = alive(cur.defenderId);
+            }
+            if (!target) {
+              const foeId = cur.combatParticipants.find(
+                (id) => id !== monk.id && (cur.combatEnemies[id]?.current.hp ?? 0) > 0,
+              );
+              if (foeId) target = alive(foeId);
+            }
+            if (!target) {
+              clearFlag(entry.characterId);
+              noteLog(`${monk.name} meditou, mas não há alvo para o ataque adiado.`);
+              continue;
+            }
+            noteLog(`${monk.name} ataca no fim da rodada (Meditação, +20% do ATK).`);
+            set({
+              attackerId: monk.id,
+              defenderId: target.id,
+              combatTurnIndex: Math.max(0, cur.combatOrder.indexOf(monk.id)),
+            });
+            get().rollCombat("physical");
+            if (!get().combatActive) return false;
+          }
+          const after = get();
+          const prevAlive =
+            prevAttackerId &&
+            ((after.characters[prevAttackerId]?.current.hp ?? 0) > 0 ||
+              (after.combatEnemies[prevAttackerId]?.current.hp ?? 0) > 0) &&
+            after.combatOrder.includes(prevAttackerId);
+          if (prevAlive) {
+            set({
+              attackerId: prevAttackerId,
+              combatTurnIndex: prevTurnIndex,
+              defenderId: prevDefenderId,
+            });
+          }
+          return true;
+        };
+
+        // Monge — Meditação (caso comum): o ator atual é o último da
+        // ordem, então o próximo avanço vira a rodada — executa os ataques
+        // adiados antes de começar a nova rodada.
+        let delayedMongeDone = false;
+        if (
+          initial.attackerId &&
+          turnOrder.indexOf(initial.attackerId) === turnOrder.length - 1
+        ) {
+          delayedMongeDone = true;
+          if (!runDelayedMongeAttacks()) return;
+          initial = get();
+          aliveParticipants = initial.combatParticipants.filter((id) => {
+            const character = initial.characters[id];
+            const enemy = initial.combatEnemies[id];
+            return Boolean(
+              (character && character.current.hp > 0) ||
+              (enemy && enemy.current.hp > 0)
+            );
+          });
+          turnOrder = (initial.combatOrder.length > 0
+            ? initial.combatOrder
+            : aliveParticipants
+          ).filter((id) => aliveParticipants.includes(id));
+          if (turnOrder.length === 0) return;
+        }
 
         let currentState = initial;
         let currentIndex = currentState.attackerId
@@ -4076,11 +4244,33 @@ export const usePlatis = create<AppState>()(
 
         // Avança iterativamente para evitar recursão entre inimigos incapacitados.
         for (let attempts = 0; attempts < turnOrder.length; attempts++) {
-          const nextIndex = (currentIndex + 1) % turnOrder.length;
-          const nextId = turnOrder[nextIndex];
+          let nextIndex = (currentIndex + 1) % turnOrder.length;
+          let nextId = turnOrder[nextIndex];
           if (!nextId) return;
 
           const wrapped = nextIndex <= currentIndex;
+
+          // Monge — Meditação (caso raro): a virada da rodada acontece por
+          // pular atores bloqueados/mortos — o pré-cheque antes do loop só
+          // cobre o caso comum. Executa os ataques adiados aqui, uma única
+          // vez por chamada de nextTurn.
+          if (wrapped && !delayedMongeDone) {
+            delayedMongeDone = true;
+            if (!runDelayedMongeAttacks()) return;
+            currentState = get();
+            // Re-lê a ordem: o ataque adiado pode ter derrotado participantes.
+            turnOrder = currentState.combatOrder.filter((id) => {
+              const ch = currentState.characters[id];
+              const en = currentState.combatEnemies[id];
+              return Boolean((ch && ch.current.hp > 0) || (en && en.current.hp > 0));
+            });
+            const freshIdx = turnOrder.indexOf(nextId);
+            if (freshIdx >= 0) {
+              nextIndex = freshIdx;
+            }
+            // Se nextId morreu no ataque adiado, o `!nextActor` abaixo
+            // remove e continua o loop.
+          }
           const isEnemyTurn = Boolean(currentState.combatEnemies[nextId]);
           const effectsAtTurnStart = currentState.combatStatusEffects.filter(
             (effect) => effect.targetId === nextId

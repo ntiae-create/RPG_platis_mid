@@ -25,6 +25,9 @@ export {
   classTankDamageTakenMult,
   classBufaoExtremistBonusDamage,
   classMongeOnHit,
+  classMongeDisciplinaDefBonus,
+  classMongeArmMeditacao,
+  classMongeConsumeMeditacao,
 } from "./class-rules-a";
 export {
   classDuelistaOnHit,
