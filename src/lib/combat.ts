@@ -29,6 +29,7 @@ import {
   raceDesperationStatMult,
   raceOrcPenaltyMods,
   classArqueiroOnHit,
+  classArqueiroOnMiss,
   classCacadorOnHit,
   classPugilistaOnBasicHit,
   classCavaleiroConsumeInvestida,
@@ -52,6 +53,10 @@ import {
   classAlquimistaOnHit,
   classCavaleiroCelesteStatMods,
   classGuerreiroStanceMods,
+  classDefenderStatMods,
+  classCeifadorDamageMult,
+  classBardoHarmoniaDamageMult,
+  classBardoHarmoniaDamageTakenMult,
   classBufaoExtremistBonusDamage,
   classBufaoAgiBonus,
   type PassiveCombatState,
@@ -70,6 +75,9 @@ export type CombatResolution = {
   counterAvailable: boolean;
   stun: boolean;
   applyBlind?: boolean;
+  applyPoison?: boolean;
+  applyStun?: boolean;
+  restoreMp?: boolean;
   notes: string[];
   log: CombatLogEntry[];
   passiveState?: PassiveCombatState;
@@ -89,18 +97,28 @@ function applyCombatStatusStats(
     active.filter((effect) => effect.id === id)
       .reduce((total, effect) => total + effect.stacks, 0);
 
+  // §2: bônus por stack usa o `power` da instância quando definido (2 por padrão).
+  const buffed = (id: string) =>
+    active.filter((effect) => effect.id === id)
+      .reduce((total, effect) => total + (effect.power ?? 2) * effect.stacks, 0);
+
   if (stacks("dragon-fury") > 0) {
     for (const key of ["hp", "mp", "est", "san", "atk", "atkMgc", "def", "res", "agi", "int"] as const) {
       stats[key] += 2;
     }
   }
 
-  stats.atk += 2 * stacks("atk") + 2 * stacks("strengthening");
-  stats.atkMgc += 2 * stacks("atk_mgc") + 2 * stacks("strengthening");
-  stats.def += 2 * stacks("def") + 2 * stacks("defender") - 3 * stacks("weakness");
-  stats.res += 2 * stacks("res") + 2 * stacks("defender");
-  stats.int += 5 * stacks("int") + 5 * stacks("agile");
-  stats.agi += 2 * stacks("agi") + 2 * stacks("agile") - 2 * stacks("slow") - stacks("cold");
+  stats.atk += buffed("atk") + buffed("strengthening");
+  stats.atkMgc += buffed("atk_mgc") + buffed("strengthening");
+  stats.def += buffed("def") + buffed("defender") - 3 * stacks("weakness");
+  stats.res += buffed("res") + buffed("defender");
+  // §2: o `power` da instância vale quando definido (5 por padrão p/ "int",
+  // como antes — o Bardo aplica "int" com power 1 e precisa de +1, não +5).
+  const intBuffed = active
+    .filter((effect) => effect.id === "int")
+    .reduce((total, effect) => total + (effect.power ?? 5) * effect.stacks, 0);
+  stats.int += intBuffed + 5 * stacks("agile");
+  stats.agi += buffed("agi") + buffed("agile") - 2 * stacks("slow") - stacks("cold");
 
   for (const key of ["atk", "atkMgc", "def", "res", "int", "agi"] as const) {
     stats[key] = Math.max(0, stats[key]);
@@ -158,7 +176,12 @@ export function resolveEnemyAttack(opts: {
   const aBase = "raceId" in opts.attacker ? finalStats(opts.attacker as Character) : opts.attacker.stats;
   const dBase = "raceId" in opts.defender ? finalStats(opts.defender as Character) : opts.defender.stats;
   const aStats = applyCombatStatusStats(aBase, opts.attacker.id, opts.statusEffects);
-  const dStats = applyCombatStatusStats(dBase, opts.defender.id, opts.statusEffects);
+  let dStats = applyCombatStatusStats(dBase, opts.defender.id, opts.statusEffects);
+  // Guerreiro: +2 DEF da postura defensiva vale quando ele é atacado (o
+  // agregador de ataque só cobre o atacante; o DEF alimenta o desempate).
+  if ("raceId" in opts.defender) {
+    dStats = applyStatMods(dStats, classDefenderStatMods(passiveState, opts.defender));
+  }
 
 
 
@@ -232,6 +255,8 @@ export function resolveAttack(opts: {
   defender: Character;
   statusEffects?: StatusEffectInstance[];
   kind: CombatKind;
+  /** Id do Bardo aliado vivo, quando houver (a Harmonia vive nele). */
+  bardoId?: string | null;
   skill?: Skill | null;
   attackerRoll?: number;
   defenderRoll?: number;
@@ -275,6 +300,8 @@ export function resolveAttack(opts: {
   );
   aStats = applyStatMods(aStats, atkMods);
   dStats = applyStatMods(dStats, defMods);
+  // Guerreiro: +2 DEF da postura defensiva quando ele é o defensor.
+  dStats = applyStatMods(dStats, classDefenderStatMods(passiveState, opts.defender));
   const classMods = classAttackerStatMods(passiveState, opts.attacker, aStats.hp, aStats);
   aStats = applyStatMods(aStats, classMods);
   aStats = applyStatMods(aStats, classLanceiroStatMods(opts.attacker));
@@ -368,6 +395,8 @@ export function resolveAttack(opts: {
   if (attackerBlind && attackerRoll < 12) {
     hit = false;
     notes.push("Cegueira: ataque falhou (precisão)");
+    // B10: erro do Arqueiro zera a Concentração (não vale para ataque evitado por raça).
+    classArqueiroOnMiss(passiveState, opts.attacker);
   }
 
   if (attackerRoll === defenderRoll) {
@@ -388,6 +417,9 @@ export function resolveAttack(opts: {
   let damage = 0;
   let stun = false;
   let applyBlind = false;
+  let applyPoison = false;
+  let applyStun = false;
+  let restoreMp = false;
 
   if (hit) {
     if (opts.skill && (opts.skill.type === "ataque" || opts.skill.type === "ataque-magico")) {
@@ -417,8 +449,11 @@ export function resolveAttack(opts: {
       if (mago.mult !== 1) {
         damage = Math.round(damage * mago.mult);
         if (mago.note) notes.push(mago.note);
+        // Mago: ao consumir o Octagrama, o MP é restaurado (loja consome restoreMp).
+        restoreMp = true;
       }
-      if (classBufaoConsumeExtremist(passiveState, opts.attacker)) {
+      // B15: só leitura aqui — o consumo do EXTREMISTA fica no ponto do dano.
+      if (classBufaoAgiBonus(passiveState, opts.attacker, aStats.agi).extremist) {
         notes.push("EXTREMISTA: crítico expandido");
       }
     }
@@ -437,9 +472,19 @@ export function resolveAttack(opts: {
         if (celT !== 1) { damage = Math.round(damage * celT); notes.push("Celeste: -30% corpo a corpo"); }
       }
       {
+        // Bardo: Harmonia dá +20% de resistência aos aliados (×0,8 no dano recebido).
+        if (opts.bardoId) {
+          const harT = classBardoHarmoniaDamageTakenMult(passiveState, opts.bardoId);
+          if (harT !== 1) { damage = Math.round(damage * harT); notes.push("Harmonia: −20% dano recebido"); }
+        }
+      }
+      {
         const targetHasPoison = (opts.statusEffects ?? []).some((e) => e.targetId === opts.defender.id && e.id === "poison" && e.stacks > 0);
         const alq = "raceId" in opts.attacker ? classAlquimistaOnHit(passiveState, opts.attacker as Character, opts.defender.id, targetHasPoison) : null;
         if (alq?.notes?.length) notes.push(...alq.notes);
+        // Alquimista: a loja consome applyPoison/applyStun no defensor.
+        if (alq?.applyPoison) applyPoison = true;
+        if (alq?.applyStun) applyStun = true;
       }
       const taken = defMods.damageTakenMult ?? 1;
       if (taken !== 1) {
@@ -488,14 +533,43 @@ export function resolveAttack(opts: {
           }
           if (pug.note) notes.push(pug.note);
         }
+        // B10 Pugilista: marca que atacou neste turno (mesmo padrão da
+        // flag race:kitsune:turn-flag); a loja lê no início do turno.
+        // Vale para ataque básico E skill — a regra é "não atacar durante
+        // um turno", e uma skill ofensiva é um ataque (só a sequência de
+        // golpes, classPugilistaOnBasicHit, continua sendo só de básicos).
+        if (opts.attacker.classId === "pugilista") {
+          const pf = passiveState.entries.find(
+            (e) => e.characterId === opts.attacker.id && e.id === "class:pugilista:turn-flag",
+          );
+          if (!pf) {
+            passiveState.entries.push({
+              id: "class:pugilista:turn-flag",
+              characterId: opts.attacker.id,
+              origin: "class",
+              name: "Pugilista atacou",
+              stacks: 1,
+              maxStacks: 1,
+              turnsRemaining: null,
+              active: true,
+              meta: { attacked: true },
+            });
+          } else {
+            pf.meta = { ...pf.meta, attacked: true };
+            pf.active = true;
+          }
+        }
         const arq = classArqueiroOnHit(passiveState, opts.attacker);
         if (arq.damageMult !== 1) damage = Math.round(damage * arq.damageMult);
         if (arq.note) notes.push(arq.note);
 
         {
-          const mon = classMongeOnHit(passiveState, opts.attacker);
+          const mon = classMongeOnHit(passiveState, opts.attacker, opts.kind);
           if (mon.agi) aStats.agi += mon.agi;
           if (mon.def) aStats.def = (aStats.def||0) + mon.def;
+          // Estado de Disciplina: +20% no dano físico. (O agi/def do retorno
+          // chega tarde demais para o dano — B16 — só o multiplicador vale aqui.)
+          if (mon.damageMult && mon.damageMult !== 1) damage = Math.round(damage * mon.damageMult);
           if (mon.note) notes.push(mon.note);
         }
         {
@@ -529,8 +603,20 @@ export function resolveAttack(opts: {
           if (rn.mult!==1) { damage=Math.round(damage*rn.mult); if(rn.note) notes.push(rn.note); }
         }
         {
-          const es = classEspadachimDamageMult(passiveState, opts.attacker);
+          const es = classEspadachimDamageMult(passiveState, opts.attacker, opts.kind);
           if (es.mult!==1) { damage=Math.round(damage*es.mult); if(es.note) notes.push(es.note); }
+        }
+        {
+          // Ceifador: +50% de dano enquanto a Colheita estiver ativa.
+          const cf = classCeifadorDamageMult(passiveState, opts.attacker);
+          if (cf.mult!==1) { damage=Math.round(damage*cf.mult); if(cf.note) notes.push(cf.note); }
+        }
+        {
+          // Bardo: Harmonia dá +20% de dano aos aliados.
+          if (opts.bardoId) {
+            const hb = classBardoHarmoniaDamageMult(passiveState, opts.bardoId);
+            if (hb.mult!==1) { damage=Math.round(damage*hb.mult); if(hb.note) notes.push(hb.note); }
+          }
         }
         {
           const xa = classXamaOnHit(passiveState, opts.attacker);
@@ -538,7 +624,7 @@ export function resolveAttack(opts: {
           if (xa.note) notes.push(xa.note);
         }
         {
-          const da = classDancarinoOnHit(passiveState, opts.attacker, opts.defender.id);
+          const da = classDancarinoOnHit(passiveState, opts.attacker, opts.defender.id, opts.kind);
           if (da.mult!==1) damage=Math.round(damage*da.mult);
           if (da.note) notes.push(da.note);
         }
@@ -551,10 +637,10 @@ export function resolveAttack(opts: {
         if (cac.damageMult !== 1) damage = Math.round(damage * cac.damageMult);
         if (cac.note) notes.push(cac.note);
         if (classBufaoConsumeExtremist(passiveState, opts.attacker)) {
-          const bufao = classBufaoAgiBonus(passiveState, opts.attacker, aStats.agi);
-          const extra = classBufaoExtremistBonusDamage(aStats.agi);
+          // B15: EXTREMISTA causa 100% de ATK (descrição), não AGI.
+          const extra = classBufaoExtremistBonusDamage(aStats.atk);
           damage += extra;
-          notes.push(`EXTREMISTA: +${extra} dano (AGI)`);
+          notes.push(`EXTREMISTA: +${extra} dano (ATK)`);
         }
       }
     }
@@ -574,6 +660,8 @@ export function resolveAttack(opts: {
       ),
     );
   } else {
+    // B10: erro do Arqueiro zera a Concentração (não vale para ataque evitado por raça).
+    classArqueiroOnMiss(passiveState, opts.attacker);
     logs.push(log("miss", `${opts.attacker.name} erra o ataque contra ${opts.defender.name}.`));
   }
 
@@ -599,6 +687,9 @@ export function resolveAttack(opts: {
     counterAvailable,
     stun,
     applyBlind,
+    applyPoison,
+    applyStun,
+    restoreMp,
     notes,
     log: logs,
     passiveState,

@@ -204,6 +204,8 @@ export function tickPassiveDurations(state: PassiveCombatState, characterId: str
     if (e.turnsRemaining <= 0) {
       e.active = false;
       e.turnsRemaining = 0;
+      // B12: expiração zera os stacks (visuais tratam stacks > 0 como ativo).
+      e.stacks = 0;
     }
   }
 }

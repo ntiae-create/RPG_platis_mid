@@ -94,6 +94,8 @@ import { parseSkillCommands, normalizeSkillPercent } from "./skill-command-runti
 import type { TradeProposal, TradeCurrencyOffer, TradeKind } from "./trade/types";
 import { applyTradeTransfer, buildOfferFromInventory, currencyTotal } from "./trade/engine";
 import {
+  addStatusEffect,
+  removeStatusEffect,
   blockAffinityReaction,
   isAffinityReactionBlocked,
   resolveAffinityReaction,
@@ -147,6 +149,7 @@ import {
   classFeiticeiroOnSkill,
   classRoninOnTurnStart,
   classEspadachimOnTurn,
+  classEspadachimCombatStart,
   classCavaleiroCelesteCombatStart,
   classOraculoCombatStart,
   classElementalistaOnSkill,
@@ -157,6 +160,7 @@ import {
   classBufferHealerOnSupport,
   classBardoOnSupport,
   classNecromanteOnKill,
+  classPugilistaReset,
   classMagoOnSkill,
   classBufaoOnTurn,
   raceAfterDamageTaken,
@@ -412,6 +416,10 @@ type AppState = {
   ritaSummonDay: RitaDayState;
   /** Chamado Temporal da Rita: estado da participação na batalha atual (só combate, não persistido). */
   ritaBattle: RitaBattleState | null;
+  /** Retratos de HP/MP/EST no início dos turnos (Cronomante — Retrocesso):
+   * por personagem, até 2 retratos: [início do turno anterior, início do
+   * turno atual]. Vazio no 1º turno (sem retrato anterior). */
+  combatTurnSnapshots: Record<string, { hp: number; mp: number; est: number }[]>;
   combatArena: string | null;
   worldBossCombat: WorldBossCombatState | null;
   worldBossId: string | null;
@@ -629,6 +637,7 @@ function empty(): Pick<
   | "combatPassiveState"
   | "ritaSummonDay"
   | "ritaBattle"
+  | "combatTurnSnapshots"
   | "combatArena"
   | "worldBossId"
   | "worldBossCombat"
@@ -681,6 +690,7 @@ function empty(): Pick<
     combatPassiveState: emptyPassiveState(),
     ritaSummonDay: emptyDayState(),
     ritaBattle: null,
+    combatTurnSnapshots: {},
     combatArena: null,
     worldBossId: null,
     worldBossCombat: null,
@@ -3583,8 +3593,8 @@ export const usePlatis = create<AppState>()(
             if (o) startNotes.push(ch.name+": "+o);
             const c = classCavaleiroCelesteCombatStart(passiveState, ch);
             if (c) startNotes.push(ch.name+": "+c);
-            const e = classEspadachimOnTurn(passiveState, ch);
-            if (e.note) startNotes.push(ch.name+": "+e.note);
+            const e = classEspadachimCombatStart(passiveState, ch);
+            if (e) startNotes.push(ch.name+": "+e);
           }
           if (bufaoNote) startNotes.push(`${ch.name}: ${bufaoNote}`);
           if (ch.raceId === "orc") {
@@ -3612,6 +3622,15 @@ export const usePlatis = create<AppState>()(
           combatPassiveState: passiveState,
           // Nova batalha: a Rita ainda não foi invocada nela.
           ritaBattle: null,
+          // Cronomante: retrato inicial (início do 1º turno; sem anterior).
+          combatTurnSnapshots: Object.fromEntries(
+            order
+              .filter((id) => s.characters[id])
+              .map((id) => {
+                const ch = s.characters[id]!;
+                return [id, [{ hp: ch.current.hp, mp: ch.current.mp, est: ch.current.est }]];
+              }),
+          ),
           attackerId: firstId,
           defenderId: order.length > 1 ? order[1] : null,
           pendingCounter: null,
@@ -3713,7 +3732,28 @@ export const usePlatis = create<AppState>()(
           set({ combatLog: [{ id: uid("lg"), at: Date.now(), kind: "system" as const, text: ch.name+": Retrocesso indisponível" }, ...s.combatLog].slice(0, 80) });
           return;
         }
-        // simplificação: cura 40% do HP máximo (proxy do snapshot do turno anterior)
+        // Retrocesso: restaura HP/MP/EST do início do turno anterior, quando
+        // houver retrato; no 1º turno (sem retrato anterior), mantém a cura
+        // de 40% do HP máximo.
+        const snapshots = s.combatTurnSnapshots[targetId] ?? [];
+        const portrait = snapshots.length >= 2 ? snapshots[0] : null;
+        if (portrait) {
+          const maxMp = finalStats(target).mp;
+          const maxEst = finalStats(target).est;
+          get().patchCharacter(targetId, {
+            current: {
+              ...target.current,
+              hp: Math.min(maxHp, portrait.hp),
+              mp: Math.min(maxMp, portrait.mp),
+              est: Math.min(maxEst, portrait.est),
+            },
+          });
+          set({
+            combatPassiveState: st,
+            combatLog: [{ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: ch.name+": "+(r.note||"Retrocesso")+" em "+target.name+" (HP/MP/EST do início do turno anterior)" }, ...s.combatLog].slice(0, 80),
+          });
+          return;
+        }
         const heal = Math.floor(maxHp * 0.4);
         get().patchCharacter(targetId, { current: { ...target.current, hp: Math.min(maxHp, target.current.hp + heal) } });
         set({
@@ -4124,6 +4164,28 @@ export const usePlatis = create<AppState>()(
                 }
               }
               classBufaoOnTurn(passives, actorCh);
+              // Guerreiro: a postura expira no início do próximo turno dele.
+              if (actorCh.classId === "guerreiro") {
+                const stance = passives.entries.find(
+                  (e) => e.characterId === actorCh.id && e.id === "class:guerreiro:postura",
+                );
+                if (stance) stance.active = false;
+              }
+              // Dançarino: a Dança exige 3 alvos diferentes no mesmo turno.
+              if (actorCh.classId === "dancarino-de-laminas") {
+                const danca = passives.entries.find(
+                  (e) => e.characterId === actorCh.id && e.id === "class:danca:hit",
+                );
+                if (danca) danca.meta = { ...danca.meta, targets: "" };
+              }
+              // B10 Pugilista: se não atacou no turno anterior, zera a sequência.
+              if (actorCh.classId === "pugilista") {
+                const flag = passives.entries.find(
+                  (e) => e.characterId === actorCh.id && e.id === "class:pugilista:turn-flag",
+                );
+                if (!flag?.meta?.attacked) classPugilistaReset(passives, actorCh);
+                if (flag) flag.meta = { ...flag.meta, attacked: false };
+              }
               const dop = raceDoppelOnTurn(passives, actorCh);
               {
                 const rn = classRoninOnTurnStart(passives, actorCh, false);
@@ -4157,6 +4219,28 @@ export const usePlatis = create<AppState>()(
                     },
                   },
                 };
+              }
+              // Paladino: com o Estado Sagrado ativo, cura 5% do HP máximo.
+              if (actorCh.classId === "paladino") {
+                const oath = passives.entries.find(
+                  (e) => e.characterId === actorCh.id && e.id === "class:paladino:juramento",
+                );
+                if (oath?.active && oath.meta?.sagrado) {
+                  const cur = nextCharacters[nextId] ?? actorCh;
+                  const sacredHeal = Math.floor(maxHp * 0.05);
+                  if (sacredHeal > 0 && cur.current.hp > 0) {
+                    nextCharacters = {
+                      ...nextCharacters,
+                      [nextId]: {
+                        ...cur,
+                        current: {
+                          ...cur.current,
+                          hp: Math.min(maxHp, cur.current.hp + sacredHeal),
+                        },
+                      },
+                    };
+                  }
+                }
               }
             }
             currentState = { ...currentState, combatPassiveState: passives };
@@ -4395,10 +4479,22 @@ export const usePlatis = create<AppState>()(
               }, ...currentState.combatLog].slice(0, 80)
             : currentState.combatLog;
 
+          // Cronomante: o turno de nextId começou — desloca os retratos
+          // (o atual vira "anterior") e guarda o retrato deste início de turno.
+          const nextSnapshots: Record<string, { hp: number; mp: number; est: number }[]> = {};
+          for (const pid of currentState.combatParticipants) {
+            const ch = nextCharacters[pid];
+            if (!ch) continue;
+            const portrait = { hp: ch.current.hp, mp: ch.current.mp, est: ch.current.est };
+            const old = currentState.combatTurnSnapshots[pid] ?? [];
+            nextSnapshots[pid] = [...old.slice(-1), portrait].slice(-2);
+          }
+
           set({
             characters: nextCharacters,
             combatEnemies: nextEnemies,
             combatStatusEffects: nextStatusEffects,
+            combatTurnSnapshots: nextSnapshots,
             combatOrder: turnOrder,
             combatTurnIndex: nextIndex,
             combatRound: wrapped
@@ -4470,6 +4566,7 @@ export const usePlatis = create<AppState>()(
           combatStatusEffects: [],
           combatPassiveState: emptyPassiveState(),
           ritaBattle: null,
+          combatTurnSnapshots: {},
           combatArena: get().combatArena,
           defenderId: null,
           pendingCounter: null,
@@ -4600,14 +4697,58 @@ export const usePlatis = create<AppState>()(
               ...(effectId === "explosion" ? { initialDuration: duration ?? 1 } : {}),
             }];
 
+        // B4/B5: em combate normal, 3 stacks convertem — mesma regra de
+        // addColdEffect (remover 3 e aplicar 1 turno do efeito final), feita
+        // sobre o caminho genérico para preservar stacks/duração da aplicação.
+        let convertedEffects = nextEffects;
+        const convertedLogs: CombatLogEntry[] = [];
+        if (effectId === "cold") {
+          const coldNow = convertedEffects.find(
+            (effect) => effect.id === "cold" && effect.targetId === targetId,
+          );
+          if (coldNow && coldNow.stacks >= 3) {
+            convertedEffects = removeStatusEffect(convertedEffects, "cold", targetId, 3);
+            convertedEffects = addStatusEffect(convertedEffects, "freeze", targetId, {
+              sourceId: options.sourceId,
+              stacks: 1,
+              duration: 1,
+            });
+            convertedLogs.push({
+              id: uid("log"),
+              at: Date.now(),
+              kind: "system",
+              text: `${STATUS_EFFECTS.freeze.name} aplicado em ${target.name}.`,
+            });
+          }
+        }
+        if (effectId === "silk_thread") {
+          const silkNow = convertedEffects.find(
+            (effect) => effect.id === "silk_thread" && effect.targetId === targetId,
+          );
+          if (silkNow && silkNow.stacks >= 3) {
+            convertedEffects = removeStatusEffect(convertedEffects, "silk_thread", targetId, 3);
+            convertedEffects = addStatusEffect(convertedEffects, "immobilize", targetId, {
+              sourceId: options.sourceId,
+              stacks: 1,
+              duration: 1,
+            });
+            convertedLogs.push({
+              id: uid("log"),
+              at: Date.now(),
+              kind: "system",
+              text: `${STATUS_EFFECTS.immobilize.name} aplicado em ${target.name}.`,
+            });
+          }
+        }
+
         set({
-          combatStatusEffects: nextEffects,
+          combatStatusEffects: convertedEffects,
           combatLog: [...s.combatLog, {
             id: uid("log"),
             at: Date.now(),
             kind: "system" as const,
             text: `${definition.name} aplicado em ${target.name}.`,
-          }],
+          }, ...convertedLogs],
         });
         return true;
       },
@@ -4783,11 +4924,18 @@ export const usePlatis = create<AppState>()(
           "raceId" in atk
             ? isAllyNearby(atk.id, s.combatPositions, allyIds)
             : false;
+        // Bardo: a Harmonia vive no Bardo aliado vivo (resolveAttack lê o id
+        // para o +20% de dano e a resistência dos aliados).
+        const harmonyBardoId = s.combatParticipants.find((pid) => {
+          const c = s.characters[pid];
+          return Boolean(c && c.classId === "bardo" && c.current.hp > 0);
+        }) ?? null;
         const res = "raceId" in atk && "raceId" in def
           ? resolveAttack({
               attacker: atk,
               defender: def,
               kind,
+              bardoId: harmonyBardoId,
               statusEffects: s.combatStatusEffects,
               skill: skill && skill.status === "approved" ? skill : null,
               allyNearby,
@@ -4887,6 +5035,10 @@ export const usePlatis = create<AppState>()(
           }
         }
 
+        // B18 Buffer-Healer: mult do retorno sobre o valor da cura/buff —
+        // o valor é calculado depois, no loop de efeitos da skill.
+        let bufferHealerMult = 1;
+
         // Skill used: stacks de classe (Feiticeiro / Mago)
         if (skill && "raceId" in atk) {
           const st = get().combatPassiveState;
@@ -4900,8 +5052,33 @@ export const usePlatis = create<AppState>()(
             }
             if (r.detonate) {
               const mpLeft = Math.max(0, atk.current.mp);
-              // Descontrole: dano em área = MP restante (aplicado ao defensor como simplificação)
+              // Descontrole: dano em área = MP restante. O defensor recebe
+              // pelo caminho normal (res.damage); os demais inimigos, direto.
               res.damage = Math.max(res.damage, mpLeft);
+              const otherEnemies = get().combatParticipants.filter(
+                (pid) => pid !== def.id && Boolean(get().combatEnemies[pid]) && (get().combatEnemies[pid]?.current.hp ?? 0) > 0,
+              );
+              for (const pid of otherEnemies) {
+                const en = get().combatEnemies[pid];
+                if (!en) continue;
+                const nh = Math.max(0, en.current.hp - mpLeft);
+                set({
+                  combatEnemies: {
+                    ...get().combatEnemies,
+                    [pid]: { ...en, current: { ...en.current, hp: nh } },
+                  },
+                });
+                res.log.push({ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `${atk.name}: Descontrole atinge ${en.name} por ${mpLeft}` });
+                if (nh <= 0) {
+                  const nextPositions = { ...get().combatPositions };
+                  delete nextPositions[pid];
+                  set({
+                    combatParticipants: get().combatParticipants.filter((id) => id !== pid),
+                    combatOrder: get().combatOrder.filter((id) => id !== pid),
+                    combatPositions: nextPositions,
+                  });
+                }
+              }
               get().patchCharacter(atk.id, { current: { ...atk.current, mp: 0 } });
             }
           }
@@ -4920,9 +5097,14 @@ export const usePlatis = create<AppState>()(
             if (r.hpCost) get().patchCharacter(atk.id,{current:{...get().characters[atk.id].current,hp:Math.max(1,get().characters[atk.id].current.hp-r.hpCost)}});
             if (r.note) set({combatPassiveState:st,combatLog:[{id:uid("lg"),at:Date.now(),kind:"passive" as const,text:r.note},...get().combatLog].slice(0,80)});
             if (r.mult!==1) res.damage=Math.round(res.damage*r.mult);
+            // Bruxo: Pacto Completo (5 marcas) → +3 ATK MGC/+3 RES por 3 turnos (§2).
+            if ((r as { pactoCompleto?: boolean }).pactoCompleto) {
+              get().applyCombatStatusEffect("atk_mgc", atk.id, { sourceId: atk.id, stacks: 1, duration: 3, power: 3 });
+              get().applyCombatStatusEffect("res", atk.id, { sourceId: atk.id, stacks: 1, duration: 3, power: 3 });
+            }
           }
           if (atk.classId === "alquimista-sombrio") {
-            const r = classAlquimistaSombrioOnSkill(st, atk, true);
+            const r = classAlquimistaSombrioOnSkill(st, atk, true, finalStats(atk).hp);
             if (r.note) set({combatPassiveState:st,combatLog:[{id:uid("lg"),at:Date.now(),kind:"passive" as const,text:r.note},...get().combatLog].slice(0,80)});
             if (r.mult!==1) res.damage=Math.round(res.damage*r.mult);
           }
@@ -4935,14 +5117,68 @@ export const usePlatis = create<AppState>()(
             if (atk.classId==="clerigo") {
               const r=classClerigoOnSupport(st,atk);
               if(r.note) set({combatPassiveState:st,combatLog:[{id:uid("lg"),at:Date.now(),kind:"passive" as const,text:r.note},...get().combatLog].slice(0,80)});
+              // B18: os stacks ficam no Clérigo (+1 DEF/+1 RES por stack, §2).
+              const defStacks = (r as { def?: number }).def ?? 0;
+              const resStacks = (r as { res?: number }).res ?? 0;
+              if (defStacks > 0) get().applyCombatStatusEffect("def", atk.id, { sourceId: atk.id, stacks: defStacks, duration: 2, power: 1 });
+              if (resStacks > 0) get().applyCombatStatusEffect("res", atk.id, { sourceId: atk.id, stacks: resStacks, duration: 2, power: 1 });
+              // Aos 3 stacks, cura o alvo da habilidade (fração do corpo).
+              if ((r.heal ?? 0) > 0) {
+                const targetCh = get().characters[def.id];
+                if (targetCh) {
+                  const targetMaxHp = finalStats(targetCh).hp;
+                  const healAmt = Math.floor(targetMaxHp * r.heal);
+                  if (healAmt > 0) {
+                    get().patchCharacter(def.id, { current: { ...targetCh.current, hp: Math.min(targetMaxHp, targetCh.current.hp + healAmt) } });
+                  }
+                }
+              }
             }
             if (atk.classId==="bardo") {
               const r=classBardoOnSupport(st,atk);
               if(r.note) set({combatPassiveState:st,combatLog:[{id:uid("lg"),at:Date.now(),kind:"passive" as const,text:r.note},...get().combatLog].slice(0,80)});
+              // B18: +1 em todos os atributos por stack nos aliados alvo da
+              // habilidade (efeitos com power: 1, duração 2 turnos, §2). O
+              // alvo da habilidade é `def` (neste caminho a skill tem um só
+              // alvo; em área, o alvo escolhido representa os aliados).
+              if (get().characters[def.id]) {
+                const attrs = r as { atk?: number; atkMgc?: number; def?: number; res?: number; agi?: number; int?: number };
+                const bardoAttrs: [string, number | undefined][] = [
+                  ["atk", attrs.atk],
+                  ["atk_mgc", attrs.atkMgc],
+                  ["def", attrs.def],
+                  ["res", attrs.res],
+                  ["agi", attrs.agi],
+                  ["int", attrs.int],
+                ];
+                for (const [effectId, value] of bardoAttrs) {
+                  if ((value ?? 0) > 0) {
+                    get().applyCombatStatusEffect(effectId, def.id, { sourceId: atk.id, stacks: value, duration: 2, power: 1 });
+                  }
+                }
+              }
             }
             if (atk.classId==="buffer-healer") {
               const r=classBufferHealerOnSupport(st,atk);
               if(r.note) set({combatPassiveState:st,combatLog:[{id:uid("lg"),at:Date.now(),kind:"passive" as const,text:r.note},...get().combatLog].slice(0,80)});
+              // B18: o mult do retorno vale sobre a cura/buff (ver loop de efeitos).
+              bufferHealerMult = r.mult ?? 1;
+              // Ressonância Máxima (3 stacks, 2 turnos).
+              if ((r as { maxima?: boolean }).maxima) {
+                if (skill.type === "heal") {
+                  const targetCh = get().characters[def.id];
+                  if (targetCh) {
+                    const targetMaxMp = finalStats(targetCh).mp;
+                    const mpAmt = Math.floor(targetMaxMp * 0.05);
+                    if (mpAmt > 0) {
+                      get().patchCharacter(def.id, { current: { ...targetCh.current, mp: Math.min(targetMaxMp, targetCh.current.mp + mpAmt) } });
+                    }
+                  }
+                } else if (skill.type === "buff") {
+                  get().applyCombatStatusEffect("def", def.id, { sourceId: atk.id, stacks: 1, duration: 2, power: 1 });
+                  get().applyCombatStatusEffect("res", def.id, { sourceId: atk.id, stacks: 1, duration: 2, power: 1 });
+                }
+              }
             }
           }
 
@@ -5250,8 +5486,36 @@ export const usePlatis = create<AppState>()(
                   if (sh.share>0) {
                     const p2 = applyDamage(pc, sh.share, { paradoxo: ritaParadoxoOpts(get()) });
                     get().patchCharacter(pid,{current:p2.ch.current});
+                    // B7: o dano é transferido — devolve a parcela ao aliado,
+                    // limitada ao HP que ele tinha antes do golpe.
+                    const allyNow = get().characters[def.id];
+                    if (allyNow) {
+                      const healedHp = Math.min(hpBefore, allyNow.current.hp + sh.share);
+                      if (healedHp > allyNow.current.hp) {
+                        get().patchCharacter(def.id, { current: { ...allyNow.current, hp: healedHp } });
+                      }
+                    } else {
+                      const enemyNow = get().combatEnemies[def.id];
+                      if (enemyNow) {
+                        const healedHp = Math.min(hpBefore, enemyNow.current.hp + sh.share);
+                        if (healedHp > enemyNow.current.hp) {
+                          set({
+                            combatEnemies: {
+                              ...get().combatEnemies,
+                              [def.id]: { ...enemyNow, current: { ...enemyNow.current, hp: healedHp } },
+                            },
+                          });
+                        }
+                      }
+                    }
                     res.log.push({id:uid("lg"),at:Date.now(),kind:"passive" as const,text:pc.name+" assume "+sh.share+" (Juramento)"});
                     if (sh.note) res.log.push({id:uid("lg"),at:Date.now(),kind:"passive" as const,text:pc.name+": "+sh.note});
+                    // Paladino Estado Sagrado: +3 DEF/+3 RES por 4 turnos (§2).
+                    if (sh.note && sh.note.includes("Estado Sagrado")) {
+                      get().applyCombatStatusEffect("def", pid, { sourceId: pid, stacks: 1, duration: 4, power: 3 });
+                      get().applyCombatStatusEffect("res", pid, { sourceId: pid, stacks: 1, duration: 4, power: 3 });
+                      res.log.push({id:uid("lg"),at:Date.now(),kind:"passive" as const,text:pc.name+": Estado Sagrado — +3 DEF/+3 RES (4 turnos)"});
+                    }
                   }
                 }
                 if (pc.classId==="domador") {
@@ -5312,6 +5576,26 @@ export const usePlatis = create<AppState>()(
 
             if (res.applyBlind) {
               get().applyCombatStatusEffect("blind", def.id, { duration: 1, sourceId: atk.id });
+            }
+
+            // Alquimista: veneno e atordoamento no defensor.
+            if (res.applyPoison) {
+              get().applyCombatStatusEffect("poison", def.id, { duration: 2, sourceId: atk.id });
+            }
+            if (res.applyStun) {
+              get().applyCombatStatusEffect("stun", def.id, { duration: 1, sourceId: atk.id });
+            }
+
+            // Mago: ao consumir o Octagrama, restaura 100% do MP.
+            if (res.restoreMp && "raceId" in atk && atk.classId === "mago") {
+              const magoNow = get().characters[atk.id];
+              if (magoNow) {
+                const maxMp = finalStats(magoNow).mp;
+                get().patchCharacter(atk.id, {
+                  current: { ...magoNow.current, mp: maxMp },
+                });
+                res.log.push({ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `${atk.name}: Octagrama Arcano — MP restaurado` });
+              }
             }
 
             {
@@ -5430,7 +5714,8 @@ export const usePlatis = create<AppState>()(
                 const percent = normalizeSkillPercent(effect.percent ?? effect.stacks, 10);
                 const seal = raceHealReceivedMult(get().combatPassiveState, targetId);
                 const rawHeal = Math.ceil(maxHp * percent / 100);
-                const healAmt = Math.max(0, Math.floor(rawHeal * seal.mult));
+                // B18 Buffer-Healer: o mult da Ressonância vale sobre a cura.
+                const healAmt = Math.max(0, Math.floor(rawHeal * seal.mult * bufferHealerMult));
                 get().patchCharacter(targetId, {
                   current: {
                     ...character.current,
@@ -5484,9 +5769,15 @@ export const usePlatis = create<AppState>()(
               continue;
             }
 
+            // B18 Buffer-Healer: o mult da Ressonância vale sobre o buff —
+            // só para efeitos de atributo, com o valor original como piso.
+            const statBuffIds = ["atk", "atk_mgc", "def", "res", "int", "agi", "strengthening", "defender", "agile"];
+            const buffStacks = effect.stacks == null || bufferHealerMult === 1 || !statBuffIds.includes(effect.effectId)
+              ? effect.stacks
+              : Math.max(effect.stacks, Math.round(effect.stacks * bufferHealerMult));
             get().applyCombatStatusEffect(effect.effectId, targetId, {
               sourceId: atk.id,
-              stacks: effect.stacks,
+              stacks: buffStacks,
               duration: effect.duration ?? skill?.duration,
               power: effect.percent == null
                 ? undefined
@@ -5522,7 +5813,7 @@ export const usePlatis = create<AppState>()(
             const killer = get().characters[atk.id];
             const st = get().combatPassiveState;
             if (killer?.classId === "ceifador") {
-              const r = classCeifadorOnKill(res.damage||0);
+              const r = classCeifadorOnKill(res.damage||0, st, killer);
               if (r.healPool) {
                 for (const pid of get().combatParticipants) {
                        const ally = get().characters[pid];
@@ -5531,7 +5822,7 @@ export const usePlatis = create<AppState>()(
                   const heal = Math.max(1, Math.floor(r.healPool / Math.max(1,get().combatParticipants.filter(id=>get().characters[id]?.current.hp>0).length)));
                   get().patchCharacter(pid,{current:{...ally.current,hp:Math.min(maxHp,ally.current.hp+heal)}});
                 }
-                set({combatLog:[{id:uid("lg"),at:Date.now(),kind:"passive" as const,text:killer.name+": "+r.note},...get().combatLog].slice(0,80)});
+                set({combatPassiveState:st,combatLog:[{id:uid("lg"),at:Date.now(),kind:"passive" as const,text:killer.name+": "+r.note},...get().combatLog].slice(0,80)});
               }
             }
             if (killer?.classId === "necromante") {
