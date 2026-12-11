@@ -82,6 +82,8 @@ export type CombatResolution = {
   applyPoison?: boolean;
   applyStun?: boolean;
   applyFreeze?: boolean;
+  /** Mago: efeito visual do Octagrama (só o da afinidade do próprio Mago), registrado pela loja no log visível. Sem duração, sem debuff. */
+  magoVisualEffects?: string[];
   restoreMp?: boolean;
   notes: string[];
   log: CombatLogEntry[];
@@ -311,6 +313,24 @@ export function resolveEnemyAttack(opts: {
     if (med.bonus > 0) { damage += med.bonus; if (med.note) notes.push(med.note); }
   }
 
+  // Mago — Octagrama Arcano (PvE): mesmo gancho do PvP. +50% de dano
+  // mágico + efeito visual da afinidade do próprio Mago + MP restaurado
+  // (a loja consome restoreMp e registra o visual no log). Antes, o
+  // consumo não existia neste resolver — no PvE o Octagrama não
+  // disparava. Só vale para atacante personagem ("raceId"); inimigos
+  // não têm classe.
+  let magoVisualEffects: string[] | undefined;
+  let restoreMp = false;
+  if (hit && "raceId" in opts.attacker) {
+    const mago = classMagoConsumePrime(passiveState, opts.attacker, opts.kind);
+    if (mago.mult !== 1) {
+      damage = Math.round(damage * mago.mult);
+      if (mago.note) notes.push(mago.note);
+      if (mago.visualEffects) magoVisualEffects = mago.visualEffects;
+      restoreMp = true;
+    }
+  }
+
   if (hit) {
     logs.push(
       log(mult > 1 ? "crit" : "hit", `${opts.attacker.name} acerta ${opts.defender.name} por ${damage} de dano.`),
@@ -331,6 +351,8 @@ export function resolveEnemyAttack(opts: {
     stun: false,
     applyBlind: false,
     applyFreeze,
+    magoVisualEffects,
+    restoreMp,
     notes,
     log: logs,
     passiveState,
@@ -507,6 +529,7 @@ export function resolveAttack(opts: {
   let applyPoison = false;
   let applyStun = false;
   let applyFreeze = false;
+  let magoVisualEffects: string[] | undefined;
   let restoreMp = false;
 
   if (hit) {
@@ -537,7 +560,10 @@ export function resolveAttack(opts: {
       if (mago.mult !== 1) {
         damage = Math.round(damage * mago.mult);
         if (mago.note) notes.push(mago.note);
-        // Mago: ao consumir o Octagrama, o MP é restaurado (loja consome restoreMp).
+        // Mago: ao consumir o Octagrama, só o efeito visual da afinidade
+        // do próprio Mago vai no resultado (a loja registra no log
+        // visível) e o MP é restaurado (loja consome restoreMp).
+        if (mago.visualEffects) magoVisualEffects = mago.visualEffects;
         restoreMp = true;
       }
       // B15: só leitura aqui — o consumo do EXTREMISTA fica no ponto do dano.
@@ -821,6 +847,7 @@ export function resolveAttack(opts: {
     applyPoison,
     applyStun,
     applyFreeze,
+    magoVisualEffects,
     restoreMp,
     notes,
     log: logs,

@@ -5301,8 +5301,14 @@ export const usePlatis = create<AppState>()(
               get().patchCharacter(atk.id, { current: { ...atk.current, mp: 0 } });
             }
           }
+          // Mago — Octagrama Arcano: a afinidade é a DA SKILL
+          // (skill.affinity), não a do personagem — a descrição diz
+          // "habilidade de afinidade diferente da anterior". Antes, a
+          // loja passava atk.affinityId (constante por personagem) e os
+          // stacks travavam em 1: o Octagrama nunca armava em combate
+          // real. Mesmo conserto feito no Runomante (skill.affinity).
           if (atk.classId === "mago") {
-            const r = classMagoOnSkill(st, atk, atk.affinityId);
+            const r = classMagoOnSkill(st, atk, skill.affinity);
             if (r.note) {
               set({
                 combatPassiveState: st,
@@ -5864,6 +5870,15 @@ export const usePlatis = create<AppState>()(
               }
             }
 
+            // Mago: ao consumir o Octagrama, o visual é só o efeito da
+            // afinidade do próprio Mago (decisão do Jota, 11/12/2026) —
+            // sem duração, sem debuff mecânico. Vai para o log visível
+            // como o espetáculo do Octagrama (mesmo padrão da entrada
+            // de MP restaurado acima).
+            if (res.magoVisualEffects?.length) {
+              res.log.push({ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `${atk.name}: Octagrama Arcano — ${res.magoVisualEffects.join(", ")}` });
+            }
+
             {
               const st = get().combatPassiveState;
               const maybe = raceDoppelTryRestore(st, get().characters[def.id] ?? applied.ch);
@@ -5909,6 +5924,23 @@ export const usePlatis = create<AppState>()(
                   st.entries.push({ id: "class:cryomante:resfriado", characterId: enemy.id, origin: "class", name: "Resfriado", stacks: 0, maxStacks: 1, turnsRemaining: 3, active: true, meta: {} });
                   set({ combatPassiveState: st });
                 }
+              }
+
+              // Mago: no PvE o restoreMp e o visual do Octagrama eram
+              // descartados neste ramo (só o freeze era consumido) — mesmo
+              // consumo do ramo de personagem.
+              if (res.restoreMp && "raceId" in atk && atk.classId === "mago") {
+                const magoNow = get().characters[atk.id];
+                if (magoNow) {
+                  const maxMp = finalStats(magoNow).mp;
+                  get().patchCharacter(atk.id, {
+                    current: { ...magoNow.current, mp: maxMp },
+                  });
+                  res.log.push({ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `${atk.name}: Octagrama Arcano — MP restaurado` });
+                }
+              }
+              if (res.magoVisualEffects?.length) {
+                res.log.push({ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `${atk.name}: Octagrama Arcano — ${res.magoVisualEffects.join(", ")}` });
               }
             }
           }
