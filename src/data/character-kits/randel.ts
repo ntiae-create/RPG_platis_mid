@@ -3,7 +3,12 @@
  * Modelo igual ao do Hilak (src/data/character-kits/hilak.ts).
  * Personagem: elfo · clérigo · afinidade luz.
  *
- * Custos: todos em MP. Alcance e recarga não informados usam os padrões do Hilak.
+ * Custos: todos em MP. Alcance: arena de combate inteira nas três skills
+ * (decisão do Jota em 12/12/2026 — o Randel é o único healer, então
+ * alcança qualquer aliado; range 300 é o mesmo valor de arena toda da
+ * Batata Quente do Carrara, a arena tem 16x12 e a maior distância
+ * possível é 26 casas). Recargas confirmadas pelo Jota em 12/12/2026:
+ * Benção 3, Água Benta 2, Determinação 4.
  *
  * Limites do sistema de kits: o kit não recebe os atributos dos outros
  * aliados (só os do próprio Randel), então o +1 no maior atributo da
@@ -49,11 +54,11 @@ export const randelKit: CharacterKit = {
       affinity: "luz",
       cost: { hp: 0, mp: 5, est: 0 },
       target: "area",
-      range: 12,
+      range: 300,
       duration: 2,
       cooldown: 3,
       description:
-        "Remove todos os debuffs dos aliados e os deixa imunes a debuffs por 2 rodadas.",
+        "Remove todos os debuffs dos aliados e os deixa imunes a debuffs por 2 rodadas. Alcance: arena toda.",
     },
     {
       id: "randel-agua-benta",
@@ -62,11 +67,11 @@ export const randelKit: CharacterKit = {
       affinity: "luz",
       cost: { hp: 0, mp: 8, est: 0 },
       target: "unico",
-      range: 12,
+      range: 300,
       duration: 2,
       cooldown: 2,
       description:
-        "Cura 8 de vida e dá +1 no maior atributo do aliado por 2 turnos.",
+        "Cura 8 de vida e dá +1 no maior atributo do aliado por 2 turnos. Alcance: arena toda.",
     },
     {
       id: "randel-determinacao",
@@ -75,11 +80,11 @@ export const randelKit: CharacterKit = {
       affinity: "luz",
       cost: { hp: 0, mp: 20, est: 0 },
       target: "unico",
-      range: 6,
+      range: 300,
       duration: 2,
       cooldown: 4,
       description:
-        "Cria um escudo de luz que absorve dano e transmite a cura de acordo com 50% do dano levado, suportando apenas 1 golpe.",
+        "Cria um escudo de luz que absorve dano e transmite a cura de acordo com 50% do dano levado, suportando apenas 1 golpe. Alcance: arena toda.",
     },
   ],
 
