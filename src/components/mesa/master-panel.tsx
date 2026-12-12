@@ -21,6 +21,7 @@ import { usePlatis } from "@/lib/store";
 import { SKILL_COMMANDS, SKILL_COMMAND_CATEGORIES } from "@/data/skill-commands";
 import { STATUS_EFFECTS } from "@/data/types";
 import { RACES } from "@/data/races";
+import { ALL_RACE_ITEMS } from "@/data/race-unlock";
 import { CLASSES } from "@/data/classes";
 import { AFFINITIES } from "@/data/affinities";
 import { createCharacter } from "@/lib/stats";
@@ -187,6 +188,8 @@ const updateCombatEnemySkill = usePlatis((s) => s.updateCombatEnemySkill);
   const [itemFormDesc, setItemFormDesc] = useState("");
   const [itemFormPrice, setItemFormPrice] = useState(0);
   const [itemFormTarget, setItemFormTarget] = useState("");
+  const [raceItemId, setRaceItemId] = useState("");
+  const [raceItemPrice, setRaceItemPrice] = useState(0);
   const [potionAmount, setPotionAmount] = useState(25);
   const [shopFormName, setShopFormName] = useState("");
   const [shopFormDesc, setShopFormDesc] = useState("");
@@ -1267,6 +1270,50 @@ const updateCombatEnemySkill = usePlatis((s) => s.updateCombatEnemySkill);
                 Entregar {potion.name}
               </Button>
             ))}
+          </div>
+        </div>
+        <div className="panel space-y-4 p-4">
+          <h3 className="font-medium">Itens de raça</h3>
+          <p className="text-xs text-muted">3 itens específicos desbloqueiam e mudam a raça. Entregue direto ou publique na loja.</p>
+          <select className="w-full min-w-0 rounded-md border border-line bg-bg px-3 py-3 text-sm" value={raceItemId} onChange={(e) => setRaceItemId(e.target.value)}>
+            <option value="">Selecione o item de raça</option>
+            {RACES.map((race) => (
+              <optgroup key={race.id} label={race.name}>
+                {ALL_RACE_ITEMS.filter((i) => i.id.startsWith(`race-item-${race.id}-`)).map((i) => (
+                  <option key={i.id} value={i.id}>{i.name}</option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="secondary"
+              disabled={!raceItemId || !itemFormTarget}
+              onClick={() => {
+                const item = ALL_RACE_ITEMS.find((i) => i.id === raceItemId);
+                if (item && itemFormTarget) grantItem(itemFormTarget, { ...item });
+              }}
+            >
+              Entregar item de raça
+            </Button>
+            <input
+              type="number"
+              min="0"
+              className="w-28 rounded-md border border-line bg-bg px-3 py-2 text-sm"
+              value={raceItemPrice}
+              onChange={(e) => setRaceItemPrice(Math.max(0, Number(e.target.value) || 0))}
+              aria-label="Preço na loja (Silver)"
+            />
+            <Button
+              variant="outline"
+              disabled={!raceItemId}
+              onClick={() => {
+                const item = ALL_RACE_ITEMS.find((i) => i.id === raceItemId);
+                if (item) addShopListing({ ...item, price: raceItemPrice });
+              }}
+            >
+              Publicar na loja
+            </Button>
           </div>
         </div>
         <div className="panel space-y-4 p-4">

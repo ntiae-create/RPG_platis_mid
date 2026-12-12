@@ -3,6 +3,7 @@ import { inventorySlots, MYSTERY_BOX_SILVER, STAT_LABELS } from "@/data/progress
 import type { StatKey } from "@/data/types";
 import { usePlatis } from "@/lib/store";
 import { NegotiationsPanel } from "@/components/trade/negotiations-panel";
+import { RacePanel } from "@/components/character/race-panel";
 
 const EQUIP = ["arma", "armadura", "botas", "reliquia", "colar"] as const;
 
@@ -152,6 +153,7 @@ export function InventoryPanel() {
         </ul>
       </div>
     </div>
+      <RacePanel />
       <section className="panel p-4">
         <h2 className="font-display text-2xl">Negociações</h2>
         <p className="mb-3 text-xs text-muted">

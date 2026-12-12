@@ -1,7 +1,12 @@
 import { useMemo, useState } from "react";
 import { AFFINITIES } from "@/data/affinities";
 import { CLASSES } from "@/data/classes";
-import { RACES, TIER_LABEL } from "@/data/races";
+import { RACES } from "@/data/races";
+import {
+  RACE_TIER_LABEL,
+  raceAvailableForCreation,
+} from "@/data/race-unlock";
+import { usePlatis } from "@/lib/store";
 import type { AffinityId, Gender } from "@/data/types";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
@@ -30,6 +35,7 @@ export function CreateForm({
     useState<AffinityId>("fogo");
   const [image, setImage] = useState<string | undefined>();
   const [filter, setFilter] = useState("");
+  const accountUnlockedRaces = usePlatis((s) => s.accountUnlockedRaces);
 
   const race = RACES.find((r) => r.id === raceId)!;
   const cls = CLASSES.find((c) => c.id === classId)!;
@@ -314,13 +320,15 @@ export function CreateForm({
 
         <div>
           <Label>
-            Raça — apenas Basic no início
+            Raça — iniciais e desbloqueadas na conta
           </Label>
 
           <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
 
             {RACES.map((r) => {
-              const locked = !isMaster && r.unlock !== "start";
+              const locked =
+                !isMaster &&
+                !raceAvailableForCreation(r.id, accountUnlockedRaces);
               const can = !locked;
 
               /*
@@ -375,8 +383,8 @@ export function CreateForm({
                     </div>
 
                     <div className="text-[10px] text-muted">
-                      {TIER_LABEL[r.tier]} ·{" "}
-                      {r.passive.name}
+                      {RACE_TIER_LABEL[r.tier]} ·{" "}
+                      {locked ? "3 itens para desbloquear" : r.passive.name}
                     </div>
 
                   </div>

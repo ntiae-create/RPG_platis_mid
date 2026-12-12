@@ -120,13 +120,18 @@ import type {
 import { CLASS_BY_ID } from "@/data/classes";
 import { RACE_BY_ID } from "@/data/races";
 import {
+  INITIAL_RACE_IDS,
+  raceItemProgress,
+  raceItems,
+} from "@/data/race-unlock";
+import {
   BOSSES,
   GRID_H,
   GRID_W,
   WORLD_BOSS_DETAILS,
   type WorldBossSkill,
 } from "@/data/world";
-import { createCharacter, finalStats, makeEmptySkills, skillSlots } from "./stats";
+import { createCharacter, finalStats, getCharacterImage, makeEmptySkills, skillSlots } from "./stats";
 import { applyDamage, attackCrit, resolveAttack, resolveEnemyAttack, type CombatKind } from "./combat";
 import {
   ARENA_COLS,
@@ -556,6 +561,15 @@ type AppState = {
   role: Role | null;
   selfId: string | null;
   /**
+   * Raças desbloqueadas na conta do player (desenho do Jota,
+   * 12/12/2026): juntar os 3 itens de uma raça e mudar para ela
+   * desbloqueia a raça na conta — personagem novo pode nascer
+   * nela. A conta é o perfil local deste aparelho (não há login):
+   * a lista é persistida aqui e também espelhada em
+   * `Character.unlockedRaces`, que viaja na ficha pelo P2P.
+   */
+  accountUnlockedRaces: string[];
+  /**
    * Nome declarado pelo jogador no seletor "Sou o..." da arena — o
    * vínculo por nome de quem ele controla (ver combat-arena.ts).
    * Persistido: sobrevive a recarregar a página.
@@ -678,7 +692,16 @@ type AppState = {
   grantBrasaoXp: (characterId: string, amount: number) => void;
   completeQuestAndReward: (questId: string) => string[];
   spendAttr: (key: StatKey, pool?: boolean) => void;
-  unlockRace: (characterId: string, raceId: string) => void;
+  /**
+   * Mudança de raça (desenho do Jota, 12/12/2026): exige os 3
+   * itens específicos da raça alvo no inventário, consome os 3,
+   * desbloqueia a raça na conta do player e muda o personagem —
+   * nível volta para 1 com status/passiva da raça nova; classe,
+   * afinidade, habilidades e o resto ficam. Sem troca livre:
+   * mudar de novo (inclusive de volta a uma inicial) pede os 3
+   * itens da raça alvo outra vez. Retorna se a mudança valeu.
+   */
+  changeRace: (characterId: string, raceId: string) => boolean;
 
   setWorldMapView: (view: "map" | "globe") => void;
   openContinent: (id: string) => void;
@@ -832,6 +855,7 @@ function empty(): Pick<
   | "version"
   | "role"
   | "selfId"
+  | "accountUnlockedRaces"
   | "arenaIdentityName"
   | "characters"
   | "npcs"
@@ -888,6 +912,7 @@ function empty(): Pick<
     version: SAVE_VERSION,
     role: null,
     selfId: null,
+    accountUnlockedRaces: [...INITIAL_RACE_IDS],
     arenaIdentityName: null,
     characters: {},
     npcs: {},
@@ -1943,6 +1968,16 @@ export const usePlatis = create<AppState>()(
           masterId,
           selfId: asSelf ? ch.id : s.selfId,
           entities: withBossEntities(entities),
+          // Ficha própria que já traz raças desbloqueadas (ex.:
+          // mudança feita em outro aparelho) alimenta a conta.
+          accountUnlockedRaces: asSelf
+            ? Array.from(
+                new Set([
+                  ...s.accountUnlockedRaces,
+                  ...(stamped.unlockedRaces ?? []),
+                ]),
+              )
+            : s.accountUnlockedRaces,
         });
       },
 
@@ -2060,6 +2095,15 @@ export const usePlatis = create<AppState>()(
         }
         if (existing) get().patchCharacter(ch.id, ch);
         else get().addCharacter(ch, false);
+        // Ficha própria vinda de outro aparelho: raças que ela já
+        // desbloqueou entram na conta deste aparelho também.
+        if (ch.id === get().selfId && ch.unlockedRaces?.length) {
+          set({
+            accountUnlockedRaces: Array.from(
+              new Set([...get().accountUnlockedRaces, ...ch.unlockedRaces]),
+            ),
+          });
+        }
         return true;
       },
 
@@ -2201,13 +2245,79 @@ export const usePlatis = create<AppState>()(
         }
       },
 
-      unlockRace: (characterId, raceId) => {
-        const ch = get().characters[characterId];
-        if (!ch) return;
-        if (ch.unlockedRaces.includes(raceId)) return;
-        get().patchCharacter(characterId, {
-          unlockedRaces: [...ch.unlockedRaces, raceId],
+      changeRace: (characterId, raceId) => {
+        const s = get();
+        const ch = s.characters[characterId];
+        const race = RACE_BY_ID[raceId];
+        if (!ch || !race) return false;
+        if (ch.raceId === raceId) return false;
+        // Sem troca livre nem no meio da luta: mudança de raça é
+        // fora de combate, consumindo os 3 itens da raça alvo.
+        if (s.combatActive && s.combatParticipants.includes(characterId)) {
+          return false;
+        }
+        const progress = raceItemProgress(ch.inventory, raceId);
+        if (!progress.complete) return false;
+
+        const itemIds = new Set(raceItems(raceId).map((item) => item.id));
+        const inventory = ch.inventory
+          .map((item) =>
+            itemIds.has(item.id) ? { ...item, qty: item.qty - 1 } : item,
+          )
+          .filter((item) => item.qty > 0);
+
+        // Nível volta para 1 com os status da raça nova: pontos
+        // distribuídos e alocações do nível antigo saem para não
+        // sobrepor status de uma raça sobre a outra. Classe,
+        // afinidade, habilidades, brasão, árvore e o resto ficam.
+        const next: Character = {
+          ...ch,
+          raceId,
+          level: 1,
+          xp: 0,
+          attrPoints: 0,
+          poolPoints: 0,
+          allocated: {},
+          inventory,
+          unlockedRaces: Array.from(
+            new Set([...(ch.unlockedRaces ?? []), raceId]),
+          ),
+          // Retrato da raça acompanha a raça nova; imagem
+          // personalizada (upload/URL) é mantida.
+          image:
+            ch.image.startsWith("/portraits/") ||
+            ch.image.startsWith("/character-art/")
+              ? getCharacterImage(raceId, ch.gender)
+              : ch.image,
+        };
+        const stats = finalStats(next);
+        next.current = {
+          hp: stats.hp,
+          mp: stats.mp,
+          est: stats.est,
+          san: stats.san,
+        };
+
+        // Desbloqueia na conta do player (persistido neste
+        // aparelho) e espelha na ficha, que viaja pelo P2P.
+        set({
+          accountUnlockedRaces: Array.from(
+            new Set([...s.accountUnlockedRaces, raceId]),
+          ),
         });
+        get().patchCharacter(characterId, next);
+        set({
+          combatLog: [
+            {
+              id: uid("lg"),
+              at: Date.now(),
+              kind: "system" as const,
+              text: `${ch.name} mudou de raça para ${race.name} (nível 1).`,
+            },
+            ...get().combatLog,
+          ].slice(0, 80),
+        });
+        return true;
       },
 
       setWorldMapView: (view) => set({ worldMapView: view }),
@@ -9643,12 +9753,21 @@ export const usePlatis = create<AppState>()(
           gold: (c.gold || 0) - cost.gold,
           platinum: (c.platinum || 0) - cost.platinum,
         };
-        const granted = { ...listing, id: uid("item"), qty: 1 };
+        // Item de raça mantém o id canônico: é ele que conta para
+        // os 3 itens do desbloqueio/mudança de raça.
+        const isRaceItem = listing.effect?.startsWith("race-change:");
+        const granted = {
+          ...listing,
+          id: isRaceItem ? listing.id : uid("item"),
+          qty: 1,
+        };
         delete (granted as { priceCurrency?: unknown }).priceCurrency;
         const inventory = [...(ch.inventory || [])];
-        const existing = inventory.find(
-          (inv) => inv.name === granted.name && inv.effect === granted.effect && !inv.slot && !granted.slot,
-        );
+        const existing =
+          inventory.find((inv) => inv.id === granted.id) ??
+          inventory.find(
+            (inv) => inv.name === granted.name && inv.effect === granted.effect && !inv.slot && !granted.slot,
+          );
         if (existing) existing.qty += 1;
         else inventory.push(granted);
         if (s.characters[characterId]) get().patchCharacter(characterId, { currency, inventory });
@@ -9671,6 +9790,18 @@ export const usePlatis = create<AppState>()(
           // mundiais; sem elas o Boss nem aparece no mapa e a
           // proximidade de 40x40 nunca dispara a Boss fight.
           entities: withBossEntities(saved.entities ?? current.entities),
+          // Conta do player: save antigo não tem a lista — nasce
+          // das iniciais mais o que as fichas salvas já traziam
+          // desbloqueado, para nenhum desbloqueio se perder.
+          accountUnlockedRaces: Array.from(
+            new Set([
+              ...INITIAL_RACE_IDS,
+              ...(saved.accountUnlockedRaces ?? []),
+              ...Object.values(saved.characters ?? {}).flatMap(
+                (ch) => ch.unlockedRaces ?? [],
+              ),
+            ]),
+          ),
         };
       },
       partialize: (s) => ({
@@ -9678,6 +9809,7 @@ export const usePlatis = create<AppState>()(
         version: s.version,
         role: s.role,
         selfId: s.selfId,
+        accountUnlockedRaces: s.accountUnlockedRaces,
         arenaIdentityName: s.arenaIdentityName,
         characters: s.characters,
         npcs: s.npcs,

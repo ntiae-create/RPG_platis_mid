@@ -2,6 +2,7 @@ import { CharacterCard } from "@/components/character/character-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { RACES } from "@/data/races";
+import { ALL_RACE_ITEMS } from "@/data/race-unlock";
 import { CLASSES } from "@/data/classes";
 import type { Character, InventoryItem } from "@/data/types";
 import { usePlatis } from "@/lib/store";
@@ -252,6 +253,50 @@ function GiveItem({ characterId }: { characterId: string }) {
   );
 }
 
+/**
+ * Entrega de item de raça (desbloqueio/mudança): o mestre entrega
+ * um dos 3 itens específicos de uma raça. Sem troca livre de
+ * raça — mudar é do player, consumindo os 3 itens.
+ */
+function GiveRaceItem({ characterId }: { characterId: string }) {
+  const grantItem = usePlatis((s) => s.grantItem);
+  const [itemId, setItemId] = useState("");
+  const item = ALL_RACE_ITEMS.find((i) => i.id === itemId);
+
+  return (
+    <div className="flex gap-1.5">
+      <select
+        className="h-11 min-w-0 flex-1 rounded-md bg-raised px-2 text-sm"
+        value={itemId}
+        onChange={(e) => setItemId(e.target.value)}
+      >
+        <option value="">Item de raça</option>
+        {RACES.map((race) => (
+          <optgroup key={race.id} label={race.name}>
+            {ALL_RACE_ITEMS.filter((i) =>
+              i.id.startsWith(`race-item-${race.id}-`),
+            ).map((i) => (
+              <option key={i.id} value={i.id}>
+                {i.name}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={!item}
+        onClick={() => {
+          if (item) grantItem(characterId, { ...item });
+        }}
+      >
+        Entregar
+      </Button>
+    </div>
+  );
+}
+
 export function PlayerSlots({
   p2pPeers,
   remoteCharacters = {},
@@ -271,7 +316,6 @@ export function PlayerSlots({
   const characters = usePlatis((s) => s.characters);
   const grantXp = usePlatis((s) => s.grantXp);
   const grantBrasao = usePlatis((s) => s.grantBrasaoXp);
-  const unlockRace = usePlatis((s) => s.unlockRace);
   const patchCharacter = usePlatis((s) => s.patchCharacter);
   const removeCharacter = usePlatis((s) => s.removeCharacter);
   const centerOn = usePlatis((s) => s.centerOn);
@@ -334,15 +378,11 @@ export function PlayerSlots({
                     )}
                   </div>
                   <div className="grid grid-cols-2 gap-2">
-                    <select
-                      className="h-11 w-full rounded-md bg-raised px-2 text-sm"
-                      value={ch.raceId}
-                      onChange={(e) => patchCharacter(ch.id, { raceId: e.target.value })}
-                    >
-                      {RACES.map((r) => (
-                        <option key={r.id} value={r.id}>{r.name}</option>
-                      ))}
-                    </select>
+                    {/* Raça não troca livre: mudar é do player,
+                        consumindo os 3 itens da raça alvo. */}
+                    <div className="flex h-11 items-center rounded-md bg-raised px-2 text-sm">
+                      {RACES.find((r) => r.id === ch.raceId)?.name ?? ch.raceId}
+                    </div>
                     <select
                       className="h-11 w-full rounded-md bg-raised px-2 text-sm"
                       value={ch.classId}
@@ -354,20 +394,7 @@ export function PlayerSlots({
                     </select>
                   </div>
 
-                  <select
-                    className="h-11 w-full rounded-md bg-raised px-2 text-sm"
-                    defaultValue=""
-                    onChange={(e) => {
-                      if (e.target.value) unlockRace(ch.id, e.target.value);
-                    }}
-                  >
-                    <option value="">Desbloquear raça</option>
-                    {RACES.filter((r) => !ch.unlockedRaces.includes(r.id)).map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.name} ({r.tier})
-                      </option>
-                    ))}
-                  </select>
+                  <GiveRaceItem characterId={ch.id} />
                 </div>
               ) : peer ? (
                 remoteCharacter ? (
