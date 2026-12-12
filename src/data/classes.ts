@@ -106,7 +106,7 @@ const rows: Row[] = [
     primary: "atk",
     bonus: { hp: 3, est: 5, atk: 4, agi: 3, int: 1 },
     passive: "Marca do Caçador",
-    desc: "O primeiro ataque marca o alvo por 3 turnos. O alvo marcado recebe +20% de dano dos ataques do Caçador. Quando o alvo marcado é derrotado, o Caçador pode marcar outro imediatamente. Rastro de Sangue permite detectar inimigos escondidos com até 50% de HP, revelando sua localização através do rastro de sangue.",
+    desc: "O primeiro ataque marca o alvo por 3 turnos. O alvo marcado recebe +20% de dano dos ataques do Caçador. Quando o alvo marcado é derrotado, o Caçador pode marcar outro imediatamente. Rastro de Sangue permite detectar inimigos escondidos com até 50% de HP, revelando sua localização através do rastro de sangue — só para o Caçador (aliados não veem e não ganham bônus por isso).",
   },
 
   {
@@ -124,7 +124,7 @@ const rows: Row[] = [
     primary: "atkMgc",
     bonus: { mp: 8, atkMgc: 4, int: 4, hp: 2, res: 1 },
     passive: "Servos da Morte",
-    desc: "Pode coletar uma Alma do cadáver de um inimigo, obtendo 1 Alma por cadáver. Ao possuir 3 Almas, pode reviver um inimigo derrotado como Servo com 50% dos atributos anteriores, com máximo de 3 Servos. Ao alcançar 15 Almas, pode reviver 1 aliado derrotado com 10 HP. O máximo é 15 Almas. Se Ceifador ou Necromante coletar a Alma de um cadáver, ela desaparece para o outro.",
+    desc: "Pode coletar uma Alma do cadáver de um inimigo, obtendo 1 Alma por cadáver. Com 3 Almas (consome 3), pode reviver um inimigo derrotado como Servo com 50% dos atributos anteriores, com máximo de 3 Servos; o Servo entra na arena como personagem e age logo depois do Necromante, controlado por ele. Com 15 Almas (consome as 15), pode reviver 1 aliado derrotado com 10 HP. O máximo é 15 Almas. Se Ceifador ou Necromante coletar a Alma de um cadáver, ela desaparece para o outro.",
   },
 
   {
@@ -160,7 +160,7 @@ const rows: Row[] = [
     primary: "int",
     bonus: { mp: 8, atkMgc: 3, int: 5, res: 2, hp: 1 },
     passive: "Vínculo de Invocação",
-    desc: "Invocar uma criatura diferente da anterior concede +1 stack. Ao alcançar 5 stacks e possuir nível 20, desbloqueia ALEISTER, AQUELE QUE INVOKA. A invocação especial recebe o dobro dos atributos básicos atuais do Invocador: ATK, ATK MGC, AGI, DEF, RES e INT.",
+    desc: "Invocar é a ação do turno e custa 10 MP: 1 criatura (Lobo Espectral, Golem de Pedra, Espírito Arcano ou Guardião Alado, com atributos derivados dos do Invocador) entra na arena como aliada e age logo depois dele; invocar outra substitui a atual. Invocar uma criatura diferente da anterior concede +1 stack. Ao alcançar 5 stacks e possuir nível 20, desbloqueia ALEISTER, AQUELE QUE INVOKA: invocá-lo consome os 5 stacks e ele recebe o dobro dos atributos básicos atuais do Invocador: ATK, ATK MGC, AGI, DEF, RES e INT.",
   },
 
   {
@@ -169,7 +169,7 @@ const rows: Row[] = [
     primary: "int",
     bonus: { mp: 7, int: 5, res: 3, atkMgc: 2, hp: 1 },
     passive: "Presságio",
-    desc: "Antes da batalha pode utilizar Premonição para entrar em Preparação, impedindo ser surpreendido ou emboscado por classes ou raças furtivas/ranged. Durante a batalha, prever a ação de um inimigo concede +1 stack. Ao alcançar 3 stacks, consome todos para prever o próximo ataque inimigo e evitá-lo automaticamente.",
+    desc: "Antes da batalha pode utilizar Premonição para entrar em Preparação, impedindo ser surpreendido ou emboscado por classes ou raças furtivas/ranged. Durante a batalha, prever é a ação do turno: escolhe 1 inimigo e o tipo da próxima ação dele (atacar, se mover ou usar skill); acertar concede +1 stack. Ao alcançar 3 stacks, o próximo ataque daquele inimigo contra o Oráculo é evitado automaticamente (dano 0) e os stacks zeram.",
   },
 
   {
@@ -187,7 +187,7 @@ const rows: Row[] = [
     primary: "int",
     bonus: {},
     passive: "Mestre das Criações",
-    desc: "Pode criar 3 projetos diferentes utilizando seus próprios atributos e recursos. Projeto 1 possui 1/3 dos atributos básicos, HP e MP. Projeto 2 possui 2/3. Projeto 3 possui 100% dos atributos básicos, 90% HP e 90% MP. Após completar os 3, desbloqueia a 4ª criação: Engenhoca Viva, com atributos básicos iguais aos do Artífice +75% dos atributos básicos, totalizando 175%, além de 100% HP e 100% MP.",
+    desc: "Pode criar 3 projetos diferentes utilizando seus próprios atributos e recursos. Cada projeto entra na arena como entidade própria controlada pelo Artífice, agindo logo depois dele. Projeto 1 possui 1/3 dos atributos básicos, HP e MP. Projeto 2 possui 2/3. Projeto 3 possui 100% dos atributos básicos, 90% HP e 90% MP. Após completar os 3, desbloqueia a 4ª criação: Engenhoca Viva, com atributos básicos iguais aos do Artífice +75% dos atributos básicos, totalizando 175%, além de 100% HP e 100% MP. Criar um projeto é a ação do turno e custa 10 MP, na ordem 1→2→3; os projetos coexistem em campo (1 de cada), projeto destruído some e pode ser refeito, e a Engenhoca Viva soma como 4ª entidade.",
   },
 
   {
@@ -196,7 +196,7 @@ const rows: Row[] = [
     primary: "atk",
     bonus: { hp: 3, est: 5, atk: 4, agi: 4, def: 1 },
     passive: "Domínio do Duelo",
-    desc: "Cada acerto concede +1 stack. Ao alcançar 3 stacks, puxa o inimigo para um Domínio separado de duelo. Pode criar 1 Clone com 50% dos atributos do Duelista. O combate pode ser 2x1, 2x2 ou 3x1. Se Original ou Clone for derrotado, o sobrevivente torna-se o Original e recupera seus atributos normais. A vitória reseta os stacks. Na próxima ativação pode levar até 2 personagens atingidos. Se o Duelista perder, seu EST chega a 0, ficando fora de combate e vulnerável. Não possui ATK MGC; habilidades utilizam EST, exceto ataques combinados mágicos.",
+    desc: "Cada acerto concede +1 stack. Ao alcançar 3 stacks, puxa o(s) atingido(s) para um Domínio separado de duelo: combate à parte, fora da arena principal — Duelista (e Clone) e puxado(s) só interagem entre si enquanto o Domínio durar, e o combate de fora continua em paralelo. O golpe que abre o Domínio e os acertos contra os puxados causam +25% de dano. Pode criar 1 Clone com 50% dos atributos do Duelista (ação do turno, 10 EST; age logo depois dele e, dentro do Domínio, entra junto — 1 Clone por ativação). O combate pode ser 2x1, 2x2 ou 3x1 (puxados x lado do Duelista: 2 puxados contra ele sozinho, 2 contra ele + Clone, 3 contra ele sozinho). Se Original ou Clone for derrotado, o sobrevivente torna-se o Original e recupera seus atributos normais (vitais proporcionais aos do Clone sobrevivente). A vitória reseta os stacks. Na próxima ativação pode levar até 2 personagens atingidos (depois até 3). Se o Duelista perder, seu EST chega a 0, ficando fora de combate e vulnerável. Não possui ATK MGC; habilidades utilizam EST (custo de MP vira EST), exceto ataques combinados mágicos.",
   },
 
   {
@@ -250,7 +250,7 @@ const rows: Row[] = [
     primary: "int",
     bonus: { mp: 6, atkMgc: 3, int: 4, res: 3, hp: 2 },
     passive: "Pacto dos Espíritos",
-    desc: "Antes da batalha escolhe permanentemente 1 Espírito Ancestral. Fera/Instinto Predador: ataques contra inimigos com 50% ou menos de HP causam +30% de dano. Guardião/Proteção Ancestral: um ataque que reduziria o HP do Xamã para 30% ou menos tem o dano reduzido em 40%. Elemental/Fúria Elemental: habilidades de afinidade causam +20% de dano mágico.",
+    desc: "Quando a batalha começa, escolhe 1 Espírito Ancestral, que fica ativo até o fim da batalha (sem troca durante ela; na próxima batalha escolhe de novo). Fera/Instinto Predador: ataques contra inimigos com 50% ou menos de HP causam +30% de dano. Guardião/Proteção Ancestral: um ataque que reduziria o HP do Xamã para 30% ou menos tem o dano reduzido em 40%. Elemental/Fúria Elemental: habilidades de afinidade causam +20% de dano mágico.",
   },
 
   {
@@ -286,7 +286,7 @@ const rows: Row[] = [
     primary: "agi",
     bonus: {},
     passive: "Olhos do Predador",
-    desc: "Detecta inimigos escondidos, camuflados ou invisíveis dentro do alcance. Se detectar um inimigo que ainda não tenha sido detectado pelos aliados, revela sua posição aos aliados próximos por 2 turnos. Ataques contra inimigos revelados pelo Batedor causam +20% de dano. Não sofre penalidade de precisão contra inimigos escondidos.",
+    desc: "Detecta inimigos escondidos, camuflados ou invisíveis a até 6 casas. Se detectar um inimigo que ainda não tenha sido detectado pelos aliados, revela sua posição aos aliados por 2 turnos. Ataques de aliados contra inimigos revelados pelo Batedor causam +20% de dano. Não sofre penalidade de precisão contra inimigos escondidos (ataques contra escondido não revelado falham com rolagem menor que 12).",
   },
 
   {
@@ -385,7 +385,7 @@ const rows: Row[] = [
     primary: "agi",
     bonus: {},
     passive: "Armadilha Mortal",
-    desc: "Pode preparar armadilhas escondidas. Ao ativar uma armadilha escolhe: Explosiva, causando 25% do ATK do Armadilheiro; Imobilizadora, reduzindo AGI em 4 por 2 turnos; ou Serrilha, causando Sangramento por 2 turnos. Pode manter no máximo 3 armadilhas. Após ativadas, são destruídas.",
+    desc: "Preparar é a ação do turno: coloca 1 armadilha escondida numa casa do grid (máx. 3 ativas; só o mestre vê as casas). Dispara quando qualquer personagem pisa na casa — aliado, inimigo ou o próprio Armadilheiro — e a armadilha é destruída. Na ativação, o mestre da mesa escolhe o tipo: Explosiva (25% do ATK do Armadilheiro de dano), Imobilizadora (−4 AGI por 2 turnos) ou Serrilha (Sangramento por 2 turnos).",
   },
 
   {
@@ -394,7 +394,7 @@ const rows: Row[] = [
     primary: "int",
     bonus: { mp: 8, atkMgc: 4, int: 5, agi: 2, res: 1 },
     passive: "Inversão Sensorial",
-    desc: "Ao atingir um inimigo pode aplicar uma inversão da percepção, trocando esquerda/direita, frente/trás ou acima/abaixo por 2 turnos. Um novo ataque renova a duração. Apenas 1 inimigo pode permanecer afetado. Mundo Invertido: após ativar Inversão Sensorial em 4 inimigos diferentes, pode inverter seus atributos básicos: ATK ↔ DEF, ATK MGC ↔ RES e AGI ↔ INT. Os valores são trocados, sem alterar permanentemente os atributos-base.",
+    desc: "Ao atingir um inimigo, aplica Inversão Sensorial por 2 turnos: o movimento dele é espelhado em relação à casa atual (esquerda↔direita, frente↔trás). Um novo acerto renova a duração; acertar outro inimigo substitui o alvo — apenas 1 inimigo por vez. Mundo Invertido: ao atingir o 4º inimigo diferente, os atributos básicos do alvo atual da inversão são trocados na conta de combate (ATK ↔ DEF, ATK MGC ↔ RES, AGI ↔ INT) enquanto a inversão durar, sem alterar a ficha.",
   },
 ];
 

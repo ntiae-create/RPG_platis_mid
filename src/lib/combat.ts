@@ -34,6 +34,8 @@ import {
   classArqueiroOnHit,
   classArqueiroOnMiss,
   classCacadorOnHit,
+  classBatedorDamageMult,
+  combatHiddenPrecisionMisses,
   classPugilistaOnBasicHit,
   classCavaleiroConsumeInvestida,
   classAnatomistaOnHit,
@@ -53,10 +55,12 @@ import {
   classElementalistaOnSkill,
   classBruxoOnSkill,
   classIlusionistaOnHit,
+  classIlusionistaSwapStats,
   classDancarinoOnHit,
   classDancarinoAgiBonus,
   classDancarinoChain,
-  classXamaOnHit,
+  classXamaFeraDamageMult,
+  classXamaGuardiaoDamageTakenMult,
   classEspadachimDamageMult,
   classRoninConsume,
   classRoninVengeanceDamageMult,
@@ -71,6 +75,7 @@ import {
   classBardoHarmoniaDamageMult,
   classBardoHarmoniaDamageTakenMult,
   classTankDamageTakenMult,
+  classOraculoTryDodge,
   classBufaoExtremistBonusDamage,
   classBufaoAgiBonus,
   type PassiveCombatState,
@@ -95,6 +100,10 @@ export type CombatResolution = {
   /** Alquimista Sombrio — Corrosão Profana: este acerto consome 1 da contagem armada pelo veneno; a loja aplica o efeito `corrosao` (2 turnos, −4 HP/turno, não sai na limpeza) no defensor. */
   applyCorrosao?: boolean;
   corrosaoSourceId?: string;
+  /** Ilusionista — Inversão Sensorial: este acerto aplica o efeito `inversao` (2 turnos, movimento espelhado) no defensor; a loja aplica e remove a inversão do alvo anterior dele (`replacedInversaoTargetId`). Com `mundoInvertido`, a instância entra com power 1 e os atributos básicos do alvo são trocados na conta de combate enquanto a inversão durar. */
+  applyInversao?: boolean;
+  mundoInvertido?: boolean;
+  replacedInversaoTargetId?: string | null;
   /** Mago: efeito visual do Octagrama (só o da afinidade do próprio Mago), registrado pela loja no log visível. Sem duração, sem debuff. */
   magoVisualEffects?: string[];
   restoreMp?: boolean;
@@ -112,10 +121,22 @@ export function applyCombatStatusStats(
   targetId: string,
   effects: StatusEffectInstance[] = [],
 ): Stats {
-  const stats = { ...base };
   const active = effects.filter(
     (effect) => effect.targetId === targetId && effect.stacks > 0,
   );
+
+  // Ilusionista — Mundo Invertido: com a inversão ativa e power
+  // exatamente 1 (a loja marca assim do 4º inimigo diferente em
+  // diante), os atributos BÁSICOS são trocados (ATK↔DEF,
+  // ATK MGC↔RES, AGI↔INT) só nesta conta, sem mudar a ficha. A troca
+  // é sobre a base, ANTES dos buffs/debuffs de status abaixo — buff
+  // de +2 ATK continua somando no ATK. Inversão sem power 1 (comum,
+  // de skill ou do mestre) só espelha o movimento (na loja); power
+  // percentual de skill (ex.: 100) não liga a troca.
+  const mundoInvertido = active.some(
+    (effect) => effect.id === "inversao" && effect.power === 1,
+  );
+  const stats = mundoInvertido ? classIlusionistaSwapStats(base) : { ...base };
 
   const stacks = (id: string) =>
     active.filter((effect) => effect.id === id)
@@ -305,6 +326,41 @@ export function resolveEnemyAttack(opts: {
     notes.push("Cegueira: ataque falhou (precisão)");
   }
 
+  // Escondido não revelado — penalidade de precisão (Batedor, nº 21,
+  // 12/12/2026): rolagem do atacante < 12 falha, mesmo valor da
+  // Cegueira. Isentos: o Batedor, quem ataca revelado pelo Batedor
+  // e o Caçador cujo Rastro revela o alvo. Inimigo do PvE atacando
+  // personagem escondido sofre a penalidade (attacker null).
+  if (hit && combatHiddenPrecisionMisses(
+    passiveState,
+    "raceId" in opts.attacker ? opts.attacker : null,
+    opts.defender.id,
+    attackerRoll,
+    opts.defender.current.hp,
+    dStats.hp,
+  )) {
+    hit = false;
+    notes.push("Escondido: ataque falhou (precisão — rolagem < 12 contra alvo escondido não revelado)");
+  }
+
+  // Oráculo — Presságio (PvE): com 3 stacks, o próximo ataque do
+  // inimigo previsto contra o Oráculo é evitado automaticamente
+  // (dano 0) e os stacks zeram. Só consome se o ataque acertaria —
+  // erro do inimigo não gasta os stacks. Só vale para defensor
+  // personagem (inimigos não têm classe). Contra-ataque não passa por
+  // aqui com estado (limite pré-existente).
+  if (hit && "raceId" in opts.defender) {
+    const dodge = classOraculoTryDodge(passiveState, opts.defender, opts.attacker.id);
+    if (dodge.dodged) {
+      if (dodge.note) notes.push(dodge.note);
+      logs.push(log("miss", `${opts.defender.name}: ${dodge.note}`));
+      return {
+        attackerRoll, defenderRoll, hit: false, critMult: 1, damage: 0, damageDie: 0, damageSides: 0,
+        counterAvailable: defenderRoll >= 17 && defenderRoll > attackerRoll, stun: false, notes, log: logs, passiveState,
+      };
+    }
+  }
+
   const mult = hit ? critMult(attackerRoll) : 1;
   const sides = Math.max(1, opts.kind === "magical" ? aStats.atkMgc : aStats.atk);
   const damageDie = hit ? rollDie(sides) : 0;
@@ -326,6 +382,38 @@ export function resolveEnemyAttack(opts: {
     if (as.mult !== 1) {
       damage = Math.round(damage * as.mult);
       if (as.note) { notes.push(as.note); logs.push(log("passive", `${opts.attacker.name}: ${as.note}`)); }
+    }
+  }
+
+  // Xamã — Instinto Predador (PvE): espírito Fera (escolhido no início
+  // desta batalha, no estado de combate) causa +30% de dano contra
+  // inimigos com ≤50% HP (fração do HP máximo do defensor, antes do
+  // golpe). Logo após o dano base, antes das reduções do defensor —
+  // mesmo ponto do Assassino — para o gatilho das proteções (Guardião,
+  // Proteção Divina) enxergar o dano já ampliado. Só vale para atacante
+  // personagem ("raceId"); inimigos não têm classe nem espírito. Sem
+  // escolha feita na batalha, nenhum bônus.
+  if (hit && damage > 0 && "raceId" in opts.attacker) {
+    const fera = classXamaFeraDamageMult(
+      passiveState,
+      opts.attacker,
+      dStats.hp > 0 ? opts.defender.current.hp / dStats.hp : 1,
+    );
+    if (fera.mult !== 1) {
+      damage = Math.round(damage * fera.mult);
+      if (fera.note) { notes.push(fera.note); logs.push(log("passive", `${opts.attacker.name}: ${fera.note}`)); }
+    }
+  }
+
+  // Batedor — Olhos do Predador (PvE): aliados causam +20% contra
+  // alvo revelado pelo Batedor (2 turnos). Mesmo ponto do Assassino/
+  // Xamã, antes das reduções do defensor. Só atacante personagem —
+  // inimigo atacando personagem revelado não é aliado, sem bônus.
+  if (hit && damage > 0 && "raceId" in opts.attacker) {
+    const rev = classBatedorDamageMult(passiveState, opts.attacker, opts.defender.id);
+    if (rev.mult !== 1) {
+      damage = Math.round(damage * rev.mult);
+      if (rev.note) { notes.push(rev.note); logs.push(log("passive", `${opts.attacker.name}: ${rev.note}`)); }
     }
   }
 
@@ -367,6 +455,19 @@ export function resolveEnemyAttack(opts: {
     if (prot.mult !== 1) {
       damage = Math.round(damage * prot.mult);
       if (prot.note) notes.push(prot.note);
+    }
+  }
+
+  // Xamã — Proteção Ancestral (PvE): espírito Guardião (escolhido no
+  // início desta batalha) reduz em 40% o golpe que deixaria o Xamã com
+  // ≤30% HP. Automático, sem limite de usos, mesmo padrão da Proteção
+  // Divina logo acima (HP antes do dano, dano após as outras reduções).
+  // Só vale para defensor personagem.
+  if (hit && damage > 0 && "raceId" in opts.defender) {
+    const guard = classXamaGuardiaoDamageTakenMult(passiveState, opts.defender, opts.defender.current.hp, dStats.hp, damage);
+    if (guard.mult !== 1) {
+      damage = Math.round(damage * guard.mult);
+      if (guard.note) notes.push(guard.note);
     }
   }
 
@@ -470,6 +571,20 @@ export function resolveEnemyAttack(opts: {
     }
   }
 
+  // Duelista — Domínio do Duelo (PvE): mesmo gancho do PvP — antes
+  // ele só existia no resolveAttack, então contra inimigos os stacks
+  // nunca contavam e o +25% nunca entrava. Cada acerto +1 stack;
+  // aos 3, o golpe causa +25% e a abertura do Domínio fica pendente
+  // no estado para a loja puxar os atingidos depois do dano; dentro
+  // do Domínio, +25% contra os puxados. Só vale para atacante
+  // personagem ("raceId"); inimigos não têm classe. O Clone não é
+  // Duelista (classId marcador), então não acumula nem ganha +25%.
+  if (hit && "raceId" in opts.attacker) {
+    const du = classDuelistaOnHit(passiveState, opts.attacker, opts.defender.id);
+    if (du.mult && du.mult !== 1) damage = Math.round(damage * du.mult);
+    if (du.note) { notes.push(du.note); logs.push(log("passive", `${opts.attacker.name}: ${du.note}`)); }
+  }
+
   // Ronin — Vingança dos 47 (PvE): +25% de dano contra o inimigo
   // responsável pela queda de um aliado (quem deu o golpe final —
   // decisão do Jota, 11/12/2026; a marca é posta pela loja no bloco
@@ -552,6 +667,26 @@ export function resolveEnemyAttack(opts: {
     }
   }
 
+  // Ilusionista — Inversão Sensorial + Mundo Invertido (PvE): o gancho
+  // não existia neste resolver — contra inimigos a inversão nunca era
+  // aplicada nem contada. Mesmo gancho do PvP: acerto aplica/renova a
+  // inversão no defensor (a loja aplica o efeito e remove a do alvo
+  // anterior); do 4º inimigo diferente em diante, a troca de atributos
+  // vale enquanto a inversão durar. Erro não aplica nem conta. Só vale
+  // para atacante personagem ("raceId"); inimigos não têm classe.
+  let applyInversao = false;
+  let mundoInvertido = false;
+  let replacedInversaoTargetId: string | null = null;
+  if (hit && "raceId" in opts.attacker) {
+    const il = classIlusionistaOnHit(passiveState, opts.attacker, opts.defender.id);
+    if (il.applyInversao) {
+      applyInversao = true;
+      mundoInvertido = il.mundoInvertido;
+      replacedInversaoTargetId = il.replacedTargetId;
+      if (il.note) { notes.push(il.note); logs.push(log("passive", `${opts.attacker.name}: ${il.note}`)); }
+    }
+  }
+
   if (hit) {
     logs.push(
       log(mult > 1 ? "crit" : "hit", `${opts.attacker.name} acerta ${opts.defender.name} por ${damage} de dano.`),
@@ -574,6 +709,9 @@ export function resolveEnemyAttack(opts: {
     applyFreeze,
     applyCorrosao,
     corrosaoSourceId,
+    applyInversao,
+    mundoInvertido,
+    replacedInversaoTargetId,
     magoVisualEffects,
     restoreMp,
     druidaComunhao,
@@ -759,6 +897,51 @@ export function resolveAttack(opts: {
     notes.push(`Empate resolvido por atributos → ${hit ? "acerto" : "erro"}`);
   }
 
+  // Escondido não revelado — penalidade de precisão (Batedor, nº 21,
+  // 12/12/2026): mesmo gancho do PvE, depois do desempate para o
+  // empate não sobrescrever a falha. Rolagem < 12 falha (mesmo valor
+  // da Cegueira); Batedor isento, revelado isento, Caçador com
+  // Rastro ativo sobre o alvo isento.
+  if (hit && combatHiddenPrecisionMisses(
+    passiveState,
+    opts.attacker,
+    opts.defender.id,
+    attackerRoll,
+    opts.defender.current.hp,
+    dStats.hp,
+  )) {
+    hit = false;
+    notes.push("Escondido: ataque falhou (precisão — rolagem < 12 contra alvo escondido não revelado)");
+  }
+
+  // Oráculo — Presságio (PvP): mesmo gancho do PvE. Com 3 stacks, o
+  // próximo ataque do inimigo previsto contra o Oráculo é evitado
+  // automaticamente (dano 0) e os stacks zeram; só consome se o
+  // ataque acertaria. Skill de kit com dano direto (damageEnemy) não
+  // passa pelo resolver — limite documentado, mesmo padrão das
+  // outras classes.
+  if (hit) {
+    const dodge = classOraculoTryDodge(passiveState, opts.defender, opts.attacker.id);
+    if (dodge.dodged) {
+      if (dodge.note) notes.push(dodge.note);
+      logs.push(log("miss", `${opts.defender.name}: ${dodge.note}`));
+      return {
+        attackerRoll,
+        defenderRoll,
+        hit: false,
+        critMult: 1,
+        damage: 0,
+        damageDie: 0,
+        damageSides: 0,
+        counterAvailable: defenderRoll >= 17 && defenderRoll > attackerRoll,
+        stun: false,
+        notes,
+        log: logs,
+        passiveState,
+      };
+    }
+  }
+
   const extremist =
     aClass?.id === "bufao" && opts.attacker.current.hp <= aStats.hp * 0.25;
   const mult = hit ? critMult(attackerRoll, extremist) : 1;
@@ -780,6 +963,9 @@ export function resolveAttack(opts: {
   let cavaleiroInvestida: { collisionDamage: number } | undefined;
   let applyCorrosao = false;
   let corrosaoSourceId: string | undefined;
+  let applyInversao = false;
+  let mundoInvertido = false;
+  let replacedInversaoTargetId: string | null = null;
 
   if (hit) {
     if (opts.skill && (opts.skill.type === "ataque" || opts.skill.type === "ataque-magico")) {
@@ -809,6 +995,28 @@ export function resolveAttack(opts: {
       if (as.mult !== 1) {
         damage = Math.round(damage * as.mult);
         if (as.note) notes.push(as.note);
+      }
+      // Xamã — Instinto Predador (PvP): espírito Fera (escolhido no
+      // início desta batalha) causa +30% de dano contra inimigos com
+      // ≤50% HP. Antes das reduções do defensor, mesmo ponto do
+      // Assassino, para o gatilho das proteções enxergar o dano já
+      // ampliado. Sem escolha feita na batalha, nenhum bônus.
+      const fera = classXamaFeraDamageMult(
+        passiveState,
+        opts.attacker,
+        dStats.hp > 0 ? opts.defender.current.hp / dStats.hp : 1,
+      );
+      if (fera.mult !== 1) {
+        damage = Math.round(damage * fera.mult);
+        if (fera.note) notes.push(fera.note);
+      }
+      // Batedor — Olhos do Predador (PvP): +20% contra alvo revelado
+      // pelo Batedor, mesmo gancho do PvE. Empilha com a Marca do
+      // Caçador (multiplicadores independentes).
+      const rev = classBatedorDamageMult(passiveState, opts.attacker, opts.defender.id);
+      if (rev.mult !== 1) {
+        damage = Math.round(damage * rev.mult);
+        if (rev.note) notes.push(rev.note);
       }
       const mago = classMagoConsumePrime(passiveState, opts.attacker, opts.kind);
       if (mago.mult !== 1) {
@@ -880,6 +1088,21 @@ export function resolveAttack(opts: {
           if (prot.mult !== 1) {
             damage = Math.round(damage * prot.mult);
             if (prot.note) notes.push(prot.note);
+          }
+        }
+      }
+      {
+        // Xamã — Proteção Ancestral (PvP): espírito Guardião (escolhido
+        // no início desta batalha) reduz em 40% o golpe que deixaria o
+        // Xamã com ≤30% HP. Automático, sem limite de usos, depois das
+        // outras reduções de dano recebido (mesmo padrão da Proteção
+        // Divina logo acima); os bônus aditivos do atacante somam
+        // depois e não são cobertos.
+        if (damage > 0) {
+          const guard = classXamaGuardiaoDamageTakenMult(passiveState, opts.defender, opts.defender.current.hp, dStats.hp, damage);
+          if (guard.mult !== 1) {
+            damage = Math.round(damage * guard.mult);
+            if (guard.note) notes.push(guard.note);
           }
         }
       }
@@ -965,9 +1188,13 @@ export function resolveAttack(opts: {
           if (mon.note) notes.push(mon.note);
         }
         {
+          // Duelista — Domínio do Duelo (PvP): cada acerto +1 stack;
+          // aos 3, +25% neste golpe e abertura do Domínio pendente
+          // para a loja puxar os atingidos depois do dano; dentro do
+          // Domínio, +25% contra os puxados (mesmo gancho do PvE).
           const du = classDuelistaOnHit(passiveState, opts.attacker, opts.defender.id);
           if (du.mult && du.mult !== 1) damage = Math.round(damage * du.mult);
-          if (du.note) notes.push(du.note);
+          if (du.note) { notes.push(du.note); logs.push(log("passive", `${opts.attacker.name}: ${du.note}`)); }
         }
         {
           const gl = classGladiadorOnHit(passiveState, opts.attacker, opts.defender.id);
@@ -1066,11 +1293,6 @@ export function resolveAttack(opts: {
           }
         }
         {
-          const xa = classXamaOnHit(passiveState, opts.attacker);
-          if (xa.atkMgc) aStats.atkMgc=(aStats.atkMgc||0)+xa.atkMgc;
-          if (xa.note) notes.push(xa.note);
-        }
-        {
           const da = classDancarinoOnHit(passiveState, opts.attacker, opts.defender.id, opts.kind);
           if (da.mult!==1) damage=Math.round(damage*da.mult);
           if (da.note) notes.push(da.note);
@@ -1087,8 +1309,20 @@ export function resolveAttack(opts: {
           if (dc.note) { notes.push(dc.note); logs.push(log("passive", `${opts.attacker.name}: ${dc.note}`)); }
         }
         {
+          // Ilusionista — Inversão Sensorial + Mundo Invertido: o corpo
+          // já contava os alvos, mas nada aplicava a inversão nem trocava
+          // atributos. Agora o acerto devolve applyInversao para a loja
+          // aplicar o efeito `inversao` (2 turnos, movimento espelhado;
+          // remove a do alvo anterior dele) e, do 4º inimigo diferente
+          // em diante, mundoInvertido liga a troca de atributos na
+          // conta de combate enquanto a inversão durar.
           const il = classIlusionistaOnHit(passiveState, opts.attacker, opts.defender.id);
-          if (il.note) notes.push(il.note);
+          if (il.applyInversao) {
+            applyInversao = true;
+            mundoInvertido = il.mundoInvertido;
+            replacedInversaoTargetId = il.replacedTargetId;
+            if (il.note) { notes.push(il.note); logs.push(log("passive", `${opts.attacker.name}: ${il.note}`)); }
+          }
         }
         {
           // Alquimista Sombrio — Corrosão Profana: ataque bem-sucedido
@@ -1182,6 +1416,9 @@ export function resolveAttack(opts: {
     applyFreeze,
     applyCorrosao,
     corrosaoSourceId,
+    applyInversao,
+    mundoInvertido,
+    replacedInversaoTargetId,
     magoVisualEffects,
     restoreMp,
     druidaComunhao,

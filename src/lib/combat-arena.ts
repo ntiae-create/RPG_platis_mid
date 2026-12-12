@@ -350,3 +350,22 @@ export function canHitTarget(
 export function movementCost(from: ArenaPos, to: ArenaPos): number {
   return manhattan(from, to);
 }
+
+/**
+ * Ilusionista — Inversão Sensorial (12/12/2026): o deslocamento
+ * pretendido é espelhado em relação à casa atual do alvo
+ * (esquerda↔direita, frente↔trás). Quem queria ir de `from` para
+ * `intended` vai para `from - (intended - from)`, preso ao grid pelo
+ * mesmo clamp do movimento normal — espelho que cairia fora da arena
+ * para na borda (e pode até voltar para a própria casa, se ele já
+ * estiver na borda: aí o movimento espelhado é de 0 casas). Casa de
+ * destino ocupada não bloqueia: o movimento normal também não bloqueia
+ * ocupação (tokens podem dividir a casa), então o espelhado segue a
+ * mesma regra.
+ */
+export function mirrorArenaPos(from: ArenaPos, intended: ArenaPos): ArenaPos {
+  return clampArenaPos(
+    from.x - (intended.x - from.x),
+    from.y - (intended.y - from.y),
+  );
+}

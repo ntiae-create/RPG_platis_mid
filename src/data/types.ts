@@ -150,6 +150,15 @@ export const STATUS_EFFECTS: Record<string, StatusEffectDefinition> = {
     description: "-4 HP por turno durante 2 turnos. Não pode ser removida por limpeza de debuff.",
     maxStacks: 1,
   },
+  inversao: {
+    id: "inversao",
+    name: "Inversão Sensorial",
+    stateName: "Invertido",
+    englishName: "Sensory Inversion",
+    category: "debuff",
+    description: "Por 2 turnos, o movimento é espelhado em relação à casa atual (esquerda↔direita, frente↔trás). Apenas 1 inimigo por Ilusionista; um novo acerto renova. Com o Mundo Invertido ativo, os atributos básicos são trocados na conta de combate (ATK↔DEF, ATK MGC↔RES, AGI↔INT) enquanto a inversão durar, sem mudar a ficha.",
+    maxStacks: 1,
+  },
   combustion: {
     id: "combustion",
     name: "Combustão",
@@ -380,6 +389,15 @@ export type AffinityId =
   | "fisico"
   | "magico";
 
+/**
+ * Xamã — Pacto dos Espíritos: espírito ancestral escolhido quando a
+ * batalha começa, ativo até o fim dela e sem troca durante ela (na
+ * batalha seguinte escolhe de novo). A escolha vive no estado de
+ * combate, NÃO é salva no personagem. Sem escolha feita ainda na
+ * batalha, nenhum ramo fica ativo.
+ */
+export type XamaSpirit = "fera" | "guardiao" | "elemental";
+
 export type AffinityDef = {
   id: AffinityId;
   name: string;
@@ -543,6 +561,14 @@ export type Character = {
 
   /** IDs dos nós da árvore do personagem já desbloqueados. */
   unlockedTreeNodes?: string[];
+
+  /**
+   * LEGADO (12/12/2026): a escolha do espírito do Xamã deixou de ser
+   * permanente na ficha — agora é feita no início de cada batalha e
+   * vive no estado de combate. O campo é mantido só para fichas salvas
+   * antigas carregarem sem quebrar; NADA lê este campo.
+   */
+  xamaSpirit?: XamaSpirit;
 
   allocated: Partial<Stats>;
 

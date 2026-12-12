@@ -269,6 +269,14 @@ export function CharacterCard({
                 tag="Classe"
               />
 
+              {character.classId === "xama" && (
+                <Passive
+                  title="Espírito Ancestral"
+                  body="Escolhido no início de cada batalha (painel de combate), ativo até o fim dela e sem troca durante a batalha; na próxima, escolhe de novo. Fera: +30% de dano contra inimigos com 50% ou menos de HP. Guardião: golpe que deixaria o Xamã com 30% ou menos de HP tem o dano reduzido em 40%. Elemental: habilidades de afinidade causam +20% de dano mágico. Sem escolha na batalha, nenhum ramo fica ativo."
+                  tag="Xamã"
+                />
+              )}
+
               <Passive
                 title={race?.passive.name ?? "Raça"}
                 body={race?.passive.description ?? ""}

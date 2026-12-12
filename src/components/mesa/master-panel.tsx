@@ -1543,6 +1543,7 @@ const updateCombatEnemySkill = usePlatis((s) => s.updateCombatEnemySkill);
                 regeneracao: "regeneration", regeneration: "regeneration",
                 limpeza: "clean", clean: "clean",
                 veneno: "poison", envenenamento: "poison", poison: "poison",
+                inversao: "inversao", "inversão": "inversao", invertido: "inversao",
                 explosao: "explosion", explosion: "explosion",
                 fio_de_seda: "silk_thread", "fio-de-seda": "silk_thread"
               };
@@ -1557,7 +1558,7 @@ const updateCombatEnemySkill = usePlatis((s) => s.updateCombatEnemySkill);
                 infect: 1, burn: 3, blind: 1, weakness: 2, cancel: 1,
                 immobilize: 1, strengthening: 2, defender: 2, agile: 2,
                 regeneration: 2, clean: 1, poison: 2, explosion: 1,
-                silk_thread: 2, wet: 1
+                silk_thread: 2, wet: 1, inversao: 2
               };
               const ok = applyCombatStatusEffect(effectId, effectCommandTarget, {
                 duration: durations[effectId] ?? 1,

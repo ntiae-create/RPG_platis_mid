@@ -85,6 +85,14 @@ export {
   classCacadorRastroReveals,
   classCacadorRastroScan,
   classCacadorCanSee,
+  BATEDOR_DETECT_RANGE,
+  BATEDOR_REVEAL_TURNS,
+  HIDDEN_PRECISION_FAIL_BELOW,
+  combatIsRevealed,
+  classBatedorDetects,
+  classBatedorScan,
+  classBatedorDamageMult,
+  combatHiddenPrecisionMisses,
   classPugilistaOnBasicHit,
   classPugilistaReset,
   classGuerreiroStanceMods,
@@ -94,7 +102,29 @@ export {
   classMongeDisciplinaDefBonus,
   classMongeArmMeditacao,
   classMongeConsumeMeditacao,
+  DUELISTA_CLONE_EST_COST,
+  DUELISTA_STACKS_TO_DOMAIN,
+  DUELISTA_DOMAIN_MAX_PULL,
   classDuelistaOnHit,
+  classDuelistaDomain,
+  classDuelistaDomains,
+  classDuelistaDomainOf,
+  classDuelistaCanInteract,
+  classDuelistaStacks,
+  classDuelistaVictories,
+  classDuelistaCapacity,
+  classDuelistaPendingDomain,
+  classDuelistaOpenDomain,
+  classDuelistaCloseDomain,
+  classDuelistaResetStacks,
+  classDuelistaCloneStats,
+  classDuelistaCanCreateClone,
+  classDuelistaRegisterClone,
+  classDuelistaClone,
+  classDuelistaIsClone,
+  classDuelistaCloneOwner,
+  classDuelistaRemoveClone,
+  classDuelistaSkillCost,
   classGladiadorSetAdversary,
   classGladiadorOnHit,
   classGladiadorStatMods,
@@ -116,14 +146,60 @@ export {
   classCavaleiroConsumeInvestida,
   classCavaleiroInvestidaPush,
   classNecromanteOnKill,
+  NECROMANTE_MAX_ALMAS,
+  NECROMANTE_SERVO_ALMA_COST,
+  NECROMANTE_MAX_SERVOS,
+  NECROMANTE_ALLY_ALMA_COST,
+  NECROMANTE_ALLY_REVIVE_HP,
+  classNecromanteAlmas,
+  classNecromanteSpendAlmas,
+  classNecromanteServoStats,
+  classNecromanteRegisterCorpse,
+  classNecromanteCorpses,
+  classNecromanteConsumeCorpse,
+  classNecromanteRegisterServo,
+  classNecromanteServos,
+  classNecromanteIsServo,
+  classNecromanteRemoveServo,
   classBardoOnSupport,
   classBardoHarmoniaDamageMult,
   classBardoHarmoniaDamageTakenMult,
+  INVOCADOR_SUMMON_MP_COST,
+  INVOCADOR_MAX_STACKS,
+  INVOCADOR_ALEISTER_LEVEL,
+  INVOCADOR_MAX_ACTIVE,
+  INVOCADOR_ALEISTER_ID,
+  INVOCADOR_CREATURES,
+  classInvocadorCreature,
+  classInvocadorCreatureStats,
+  classInvocadorAleisterStats,
+  classInvocadorStacks,
+  classInvocadorLast,
+  classInvocadorCanAleister,
   classInvocadorOnSummon,
+  classInvocadorConsumeAleister,
+  classInvocadorRegisterSummon,
+  classInvocadorSummons,
+  classInvocadorIsSummon,
+  classInvocadorRemoveSummon,
   classOraculoCombatStart,
-  classOraculoOnPredict,
-  classArtificeProjectMods,
-  classArtificeSetProject,
+  ORACULO_PREDICTIONS,
+  classOraculoPredict,
+  classOraculoResolvePrediction,
+  classOraculoTryDodge,
+  ARTIFICE_PROJECT_MP_COST,
+  ARTIFICE_ENGENHOCA_TIER,
+  ARTIFICE_PROJECTS,
+  classArtificeProject,
+  classArtificeProjectStats,
+  classArtificeCompleted,
+  classArtificeCanEngenhoca,
+  classArtificeCanCreate,
+  classArtificeMarkCompleted,
+  classArtificeRegisterProject,
+  classArtificeProjects,
+  classArtificeIsProject,
+  classArtificeRemoveProject,
   classBufferHealerOnSupport,
   classPaladinoCombatStart,
   classPaladinoShareDamage,
@@ -137,7 +213,12 @@ export {
   classEspadachimOnTurn,
   classEspadachimCombatStart,
   classEspadachimDamageMult,
-  classXamaOnHit,
+  XAMA_SPIRITS,
+  classXamaSpirit,
+  classXamaChooseSpirit,
+  classXamaFeraDamageMult,
+  classXamaGuardiaoDamageTakenMult,
+  classXamaElementalOnSkill,
   classRunomanteOnSkill,
   classRunomanteConsumeDeath,
   classDancarinoOnHit,
@@ -147,7 +228,6 @@ export {
   classDancarinoAgiBonus,
   classDancarinoBlocksAgiEffect,
   classDancarinoChain,
-  classBatedorDamageMult,
   classCavaleiroCelesteCombatStart,
   classCavaleiroCelesteStatMods,
   classCavaleiroCelesteDamageTakenMult,
@@ -176,11 +256,17 @@ export {
   classMarioneteOnPuppetLost,
   classMarioneteSombranecoReady,
   classMarioneteConsumeSombraneco,
-  classArmadilheiroTrigger,
+  ARMADILHA_TIPOS,
+  classArmadilheiroPrepare,
+  classArmadilheiroTraps,
+  classArmadilheiroStepOn,
+  classArmadilheiroPendings,
+  classArmadilheiroResolve,
   classIlusionistaOnHit,
+  classIlusionistaSwapStats,
   classBufaoExtremistBonusDamage,
 } from "./class-rules";
-export type { CompanionRank } from "./class-rules";
+export type { CompanionRank, XamaSpirit, OraculoPrediction, ArmadilhaTipo, InvocadorCreature, ArtificeProject, DuelistaDomain } from "./class-rules";
 
 export {
   registerLazuliHit,
@@ -193,7 +279,7 @@ import type { Character } from "@/data/types";
 import type { PassiveCombatState, PassiveVisual } from "./types";
 import { RACE_BY_ID } from "@/data/races";
 import { CLASS_BY_ID } from "@/data/classes";
-import { classBerserkAtkBonus, classFeiticeiroAtkMgcFromState, classBufaoAgiBonus, classAlquimistaSombrioProfanaMods, normalizeCompanionRank } from "./class-rules";
+import { classBerserkAtkBonus, classFeiticeiroAtkMgcFromState, classBufaoAgiBonus, classAlquimistaSombrioProfanaMods, normalizeCompanionRank, XAMA_SPIRITS, classXamaSpirit, classDuelistaDomain, classDuelistaStacks, classDuelistaCapacity, classDuelistaClone } from "./class-rules";
 
 export function listPassiveVisuals(
   ch: Character,
@@ -381,6 +467,163 @@ export function listPassiveVisuals(
           : puppetHp !== null && puppetHp > 0
             ? `ATIVA · Marionete rank ${puppetRank} · HP ${puppetHp}/${puppetMaxHp ?? puppetHp} · dano recebido divide ¾ Mestre / ¼ Marionete`
             : "Marionete caída — crie outra (botão Nova Marionete)",
+      });
+    } else if (cls.id === "xama") {
+      // Escolha por batalha (12/12/2026): o espírito vive no estado de
+      // combate, não na ficha — sem escolha nesta batalha, sem ramo.
+      const spirit = classXamaSpirit(state, ch);
+      const def = XAMA_SPIRITS.find((s) => s.id === spirit);
+      visuals.push({
+        id: "class:xama:espirito",
+        name: "Pacto dos Espíritos",
+        origin: "class",
+        active: Boolean(def),
+        detail: def
+          ? `ATIVA · ${def.name}: ${def.detail} (escolhido nesta batalha — travado até o fim dela)`
+          : "Nenhum espírito escolhido nesta batalha — escolha no painel de combate no início da batalha; sem escolha, nenhum ramo fica ativo",
+      });
+    } else if (cls.id === "invocador") {
+      const e = state.entries.find(
+        (x) => x.characterId === ch.id && x.id === "class:invocador:vinculo",
+      );
+      const stacks = e?.stacks ?? 0;
+      const last = typeof e?.meta?.last === "string" ? e.meta.last : "";
+      const activeSummon = state.entries.find(
+        (x) => x.id === "class:invocador:invocacao" && x.active && x.meta?.ownerId === ch.id,
+      );
+      const activeName = typeof activeSummon?.meta?.creatureName === "string"
+        ? activeSummon.meta.creatureName
+        : null;
+      const aleisterReady = stacks >= 5 && ch.level >= 20;
+      visuals.push({
+        id: "class:invocador:vinculo",
+        name: "Vínculo de Invocação",
+        origin: "class",
+        active: Boolean(e?.active) || Boolean(activeSummon),
+        detail: aleisterReady
+          ? `ATIVA · 5/5 stacks — ALEISTER desbloqueado (invocar consome os stacks; dobro dos atributos básicos)${activeName ? ` · em campo: ${activeName}` : ""}`
+          : `Invocar é a ação do turno (10 MP, 1 criatura ativa; nova substitui a atual) · stacks ${stacks}/5${last ? ` · anterior: ${last}` : ""}${activeName ? ` · em campo: ${activeName}` : ""}${stacks >= 5 ? " · ALEISTER exige nível 20" : ""}`,
+        stacks,
+        maxStacks: 5,
+      });
+    } else if (cls.id === "duelista") {
+      const domain = classDuelistaDomain(state, ch.id);
+      const stacks = classDuelistaStacks(state, ch.id);
+      const capacity = classDuelistaCapacity(state, ch.id);
+      const cloneActive = Boolean(classDuelistaClone(state, ch.id));
+      const sideCount = 1 + (cloneActive ? 1 : 0);
+      visuals.push({
+        id: "class:duelista:duelo",
+        name: "Domínio do Duelo",
+        origin: "class",
+        active: Boolean(domain) || stacks > 0 || cloneActive,
+        detail: domain
+          ? `ATIVA · Domínio separado ${domain.pulledIds.length}x${sideCount} — só os participantes interagem entre si · +25% contra os puxados${cloneActive ? " · Clone em campo (50%)" : ""}`
+          : `Cada acerto +1 stack · aos 3 puxa até ${capacity} atingido(s) para o Domínio separado (+25% contra eles) · Clone 50% é a ação do turno (10 EST)${cloneActive ? " · Clone em campo" : ""} · stacks ${stacks}/3`,
+        stacks,
+        maxStacks: 3,
+      });
+    } else if (cls.id === "artifice") {
+      const done = [1, 2, 3, 4].filter((tier) =>
+        state.entries.some(
+          (x) => x.characterId === ch.id && x.id === "class:artifice:proj" && x.meta?.["done" + tier] === true,
+        ),
+      );
+      const activeNames = state.entries
+        .filter((x) => x.id === "class:artifice:entidade" && x.active && x.meta?.ownerId === ch.id)
+        .map((x) => (typeof x.meta?.projectName === "string" ? x.meta.projectName : "Projeto"));
+      const engenhocaReady = [1, 2, 3].every((tier) => done.includes(tier));
+      visuals.push({
+        id: "class:artifice:proj",
+        name: "Mestre das Criações",
+        origin: "class",
+        active: activeNames.length > 0 || engenhocaReady,
+        detail: engenhocaReady
+          ? `ATIVA · os 3 projetos completados — Engenhoca Viva desbloqueada (175% dos básicos, 100% HP/MP)${activeNames.length ? ` · em campo: ${activeNames.join(", ")}` : ""}`
+          : `Criar projeto é a ação do turno (10 MP, ordem 1→2→3; cada um é entidade que age depois do Artífice) · completados ${done.filter((t) => t <= 3).length}/3${activeNames.length ? ` · em campo: ${activeNames.join(", ")}` : ""}`,
+        stacks: done.filter((t) => t <= 3).length,
+        maxStacks: 3,
+      });
+    } else if (cls.id === "oraculo") {
+      const e = state.entries.find(
+        (x) => x.characterId === ch.id && x.id === "class:oraculo:prep",
+      );
+      const stacks = e?.stacks ?? 0;
+      const pendingKind = typeof e?.meta?.predictKind === "string" ? e.meta.predictKind : null;
+      const dodgeArmed = stacks >= 3 && typeof e?.meta?.dodgeTargetId === "string";
+      visuals.push({
+        id: "class:oraculo:prep",
+        name: "Presságio",
+        origin: "class",
+        active: Boolean(e?.active),
+        detail: dodgeArmed
+          ? "ATIVA · 3/3 stacks — o próximo ataque do inimigo previsto contra o Oráculo é evitado (dano 0)"
+          : pendingKind
+            ? `ATIVA · Preparação · previsão pendente (${pendingKind}) · stacks ${stacks}/3`
+            : `ATIVA · Preparação (não é surpreendido) · stacks ${stacks}/3 — prever é a ação do turno`,
+        stacks,
+        maxStacks: 3,
+      });
+    } else if (cls.id === "ilusionista") {
+      const e = state.entries.find(
+        (x) => x.characterId === ch.id && x.id === "class:ilusionista:count",
+      );
+      const count = e?.stacks ?? 0;
+      const mundo = Boolean(e?.meta?.mundo);
+      visuals.push({
+        id: "class:ilusionista:count",
+        name: "Inversão Sensorial",
+        origin: "class",
+        active: Boolean(e?.active),
+        detail: mundo
+          ? "ATIVA · Mundo Invertido: o alvo atual da inversão move espelhado e tem os atributos trocados (ATK↔DEF, ATK MGC↔RES, AGI↔INT) enquanto a inversão durar"
+          : `Acerto aplica Inversão (2 turnos, movimento espelhado, 1 alvo por vez) · inimigos diferentes ${count}/4 para o Mundo Invertido`,
+        stacks: count,
+        maxStacks: 4,
+      });
+    } else if (cls.id === "armadilheiro") {
+      const e = state.entries.find(
+        (x) => x.characterId === ch.id && x.id === "class:armadilha:prep",
+      );
+      const count = e?.stacks ?? 0;
+      visuals.push({
+        id: "class:armadilha:prep",
+        name: "Armadilha Mortal",
+        origin: "class",
+        active: count > 0,
+        detail: count > 0
+          ? `ATIVA · ${count}/3 armadilhas escondidas no grid (só o mestre vê as casas) — quem pisar dispara e o mestre escolhe o tipo`
+          : "Preparar é a ação do turno: armadilha escondida numa casa do grid (máx. 3); quem pisar dispara e o mestre escolhe o tipo",
+        stacks: count,
+        maxStacks: 3,
+      });
+    } else if (cls.id === "batedor") {
+      const revealedCount = state.entries.filter(
+        (x) => x.id === "combat:revealed" && x.active && x.meta?.by === ch.id,
+      ).length;
+      visuals.push({
+        id: "class:batedor:olhos",
+        name: "Olhos do Predador",
+        origin: "class",
+        active: revealedCount > 0,
+        detail: revealedCount > 0
+          ? `ATIVA · ${revealedCount} escondido(s) revelado(s) aos aliados (2 turnos, +20% de dano contra eles)`
+          : "Detecta escondidos a até 6 casas e revela aos aliados por 2 turnos (+20% contra revelado); sem penalidade de precisão contra escondidos",
+        stacks: revealedCount || undefined,
+      });
+    } else if (cls.id === "cacador") {
+      const rastroCount = state.entries.filter(
+        (x) => x.characterId === ch.id && x.id.startsWith("class:cacador:rastro:") && x.active,
+      ).length;
+      visuals.push({
+        id: "class:cacador:rastro",
+        name: "Marca do Caçador · Rastro de Sangue",
+        origin: "class",
+        active: rastroCount > 0,
+        detail: rastroCount > 0
+          ? `ATIVA · Rastro revelando ${rastroCount} escondido(s) a ≤50% HP (só pra ele)`
+          : "1º ataque marca o alvo (3 turnos, +20% dos ataques do Caçador); Rastro de Sangue revela escondidos a ≤50% HP só pra ele",
+        stacks: rastroCount || undefined,
       });
     } else if (cls.id === "clerigo") {
       const e = state.entries.find(

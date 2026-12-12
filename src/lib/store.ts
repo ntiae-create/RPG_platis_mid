@@ -115,6 +115,7 @@ import type {
   MapEntity,
   Skill,
   StatKey,
+  XamaSpirit,
 } from "@/data/types";
 import { CLASS_BY_ID } from "@/data/classes";
 import { RACE_BY_ID } from "@/data/races";
@@ -134,6 +135,7 @@ import {
   MOVE_PER_TURN,
   canMoveParticipant,
   clampArenaPos,
+  mirrorArenaPos,
   movementCost,
   resolveArenaSelfId,
 } from "./combat-arena";
@@ -142,11 +144,38 @@ import {
   raceCombatStart,
   classBufaoCombatStart,
   classCronomanteTryRewind,
-  classArtificeSetProject,
+  ARTIFICE_PROJECT_MP_COST,
+  classArtificeProject,
+  classArtificeProjectStats,
+  classArtificeCanCreate,
+  classArtificeMarkCompleted,
+  classArtificeRegisterProject,
+  classArtificeProjects,
+  classArtificeIsProject,
+  classArtificeRemoveProject,
+  DUELISTA_CLONE_EST_COST,
+  classDuelistaDomain,
+  classDuelistaDomains,
+  classDuelistaDomainOf,
+  classDuelistaCanInteract,
+  classDuelistaCapacity,
+  classDuelistaPendingDomain,
+  classDuelistaOpenDomain,
+  classDuelistaCloseDomain,
+  classDuelistaResetStacks,
+  classDuelistaCloneStats,
+  classDuelistaCanCreateClone,
+  classDuelistaRegisterClone,
+  classDuelistaClone,
+  classDuelistaIsClone,
+  classDuelistaCloneOwner,
+  classDuelistaRemoveClone,
+  classDuelistaSkillCost,
   classGladiadorSetAdversary,
   classGladiadorCanSteal,
   combatSetHidden,
   classCacadorRastroScan,
+  classBatedorScan,
   classCavaleiroArmInvestida,
   classCavaleiroInvestidaPush,
   classMarioneteAbsorbDamage,
@@ -163,10 +192,20 @@ import {
   classCavaleiroCelesteLandDescida,
   classCavaleiroCelesteResetTurn,
   classOraculoCombatStart,
+  classOraculoPredict,
+  classOraculoResolvePrediction,
+  type OraculoPrediction,
+  classArmadilheiroPrepare,
+  classArmadilheiroTraps,
+  classArmadilheiroStepOn,
+  classArmadilheiroResolve,
+  type ArmadilhaTipo,
   classElementalistaOnSkill,
   classAlquimistaSombrioOnSkill,
   classAlquimistaSombrioOnPoison,
   classRunomanteOnSkill,
+  classXamaElementalOnSkill,
+  classXamaChooseSpirit,
   classMongeArmMeditacao,
   classBruxoOnSkill,
   classCeifadorOnKill,
@@ -175,6 +214,35 @@ import {
   classBufferHealerOnSupport,
   classBardoOnSupport,
   classNecromanteOnKill,
+  NECROMANTE_SERVO_ALMA_COST,
+  NECROMANTE_MAX_SERVOS,
+  NECROMANTE_ALLY_ALMA_COST,
+  NECROMANTE_ALLY_REVIVE_HP,
+  classNecromanteAlmas,
+  classNecromanteSpendAlmas,
+  classNecromanteServoStats,
+  classNecromanteRegisterCorpse,
+  classNecromanteCorpses,
+  classNecromanteConsumeCorpse,
+  classNecromanteRegisterServo,
+  classNecromanteServos,
+  classNecromanteIsServo,
+  classNecromanteRemoveServo,
+  INVOCADOR_SUMMON_MP_COST,
+  INVOCADOR_MAX_STACKS,
+  INVOCADOR_ALEISTER_LEVEL,
+  INVOCADOR_ALEISTER_ID,
+  classInvocadorCreature,
+  classInvocadorCreatureStats,
+  classInvocadorAleisterStats,
+  classInvocadorStacks,
+  classInvocadorCanAleister,
+  classInvocadorOnSummon,
+  classInvocadorConsumeAleister,
+  classInvocadorRegisterSummon,
+  classInvocadorSummons,
+  classInvocadorIsSummon,
+  classInvocadorRemoveSummon,
   classPugilistaReset,
   classMagoOnSkill,
   classBufaoOnTurn,
@@ -232,36 +300,94 @@ import { xpToNextLevel } from "@/data/progression";
 import { uid } from "./utils";
 
 /**
- * Caçador — Rastro de Sangue (11/12/2026): varre os escondidos para
- * cada Caçador vivo em combate e grava o registro SÓ no estado dele
- * (decisão do Jota: revela só pra ele — sem linha no log
- * compartilhado, que revelaria aos aliados). Alvos: inimigos de
- * `combatEnemies` (PvE) e personagens (rival em duelo PvP; o motor
- * não tem times, então um aliado escondido também apareceria só para
- * o Caçador — sem bônus nenhum). Devolve o estado passivo novo, ou
- * null se nada mudou.
+ * Detecção de escondidos (Caçador 11/12/2026 + Batedor 12/12/2026):
+ * varre os escondidos para cada Caçador e cada Batedor vivos em
+ * combate. Rastro de Sangue grava o registro SÓ no estado do
+ * Caçador (decisão do Jota: revela só pra ele — sem linha no log
+ * compartilhado, que revelaria aos aliados; sem bônus). Olhos do
+ * Predador marca o alvo como REVELADO por 2 turnos para todos os
+ * aliados ("aliados próximos" = todos os aliados, o motor não tem
+ * times) e devolve os recém-revelados para a loja registrar no log
+ * compartilhado. Alvos: inimigos de `combatEnemies` (PvE) e
+ * personagens (rival em duelo PvP; sem times, um aliado escondido
+ * também seria detectado/revelado — mesma leitura das classes
+ * anteriores). Posição sem registro usa o padrão do painel
+ * (personagem x=1, inimigo x=14). Devolve estado novo + revelações
+ * do Batedor, ou null se nada mudou.
  */
-function scanCacadorRastro(
+function scanHiddenDetection(
   state: PassiveCombatState,
   characters: Record<string, Character>,
   combatEnemies: Record<string, CombatEnemy>,
   combatParticipants: string[],
-): PassiveCombatState | null {
-  const cacadores = combatParticipants
+  combatPositions: Record<string, { x: number; y: number }>,
+): { passiveState: PassiveCombatState; reveals: { batedorName: string; targetName: string }[] } | null {
+  const detectors = combatParticipants
     .map((id) => characters[id])
-    .filter((ch): ch is Character => Boolean(ch) && ch.classId === "cacador" && ch.current.hp > 0);
-  if (cacadores.length === 0) return null;
+    .filter((ch): ch is Character => Boolean(ch) && ch.current.hp > 0);
+  const cacadores = detectors.filter((ch) => ch.classId === "cacador");
+  const batedores = detectors.filter((ch) => ch.classId === "batedor");
+  if (cacadores.length === 0 && batedores.length === 0) return null;
   if (!state.entries.some((e) => e.id === "combat:hidden" && e.active)) return null;
+  const posOf = (id: string) =>
+    combatPositions[id] ?? {
+      x: combatEnemies[id] ? 14 : 1,
+      y: Math.min(11, 2 + Math.max(0, combatParticipants.indexOf(id)) * 2),
+    };
   const targets = [
-    ...Object.values(combatEnemies).map((e) => ({ id: e.id, hp: e.current.hp, maxHp: e.stats.hp })),
+    ...Object.values(combatEnemies).map((e) => ({ id: e.id, hp: e.current.hp, maxHp: e.stats.hp, pos: posOf(e.id) })),
     ...combatParticipants
       .map((id) => characters[id])
       .filter((ch): ch is Character => Boolean(ch))
-      .map((ch) => ({ id: ch.id, hp: ch.current.hp, maxHp: finalStats(ch).hp })),
+      .map((ch) => ({ id: ch.id, hp: ch.current.hp, maxHp: finalStats(ch).hp, pos: posOf(ch.id) })),
   ];
   const st = { ...state, entries: state.entries.map((e) => ({ ...e, meta: { ...e.meta } })) };
   for (const cacador of cacadores) classCacadorRastroScan(st, cacador, targets);
-  return JSON.stringify(st.entries) === JSON.stringify(state.entries) ? null : st;
+  const reveals: { batedorName: string; targetName: string }[] = [];
+  for (const batedor of batedores) {
+    for (const targetId of classBatedorScan(st, batedor, targets, posOf(batedor.id))) {
+      reveals.push({
+        batedorName: batedor.name,
+        targetName: (characters[targetId] ?? combatEnemies[targetId])?.name ?? targetId,
+      });
+    }
+  }
+  if (JSON.stringify(st.entries) === JSON.stringify(state.entries)) return null;
+  return { passiveState: st, reveals };
+}
+
+/**
+ * Oráculo — Presságio (12/12/2026): o inimigo previsto fez uma ação
+ * (ataque básico, movimento ou skill) — resolve as previsões pendentes
+ * sobre ele. Acertou o tipo = +1 stack (3 = esquiva automática armada
+ * contra ele); fez outra coisa = sem stack e a previsão expira. Quem
+ * chama: rollCombat (ataque/skill, no fim da rolagem — depois da
+ * esquiva do resolver, para o stack novo não ser zerado por ela) e
+ * moveCombatParticipant (movimento). Contra-ataque, empurrão forçado
+ * e ação bloqueada por stun/freeze/immobilize NÃO resolvem: a
+ * previsão continua valendo para a próxima ação de verdade dele.
+ * Devolve o estado novo + linhas de log, ou null se nada resolveu.
+ */
+function resolveOraculoPredictions(
+  state: PassiveCombatState,
+  characters: Record<string, Character>,
+  combatEnemies: Record<string, CombatEnemy>,
+  actorId: string,
+  kind: OraculoPrediction,
+): { passiveState: PassiveCombatState; logTexts: string[] } | null {
+  if (!state.entries.some(
+    (e) => e.id === "class:oraculo:prep" && e.meta?.predictTargetId === actorId,
+  )) return null;
+  const st = { ...state, entries: state.entries.map((e) => ({ ...e, meta: { ...e.meta } })) };
+  const results = classOraculoResolvePrediction(st, actorId, kind);
+  if (results.length === 0) return null;
+  const actorName = (characters[actorId] ?? combatEnemies[actorId])?.name ?? actorId;
+  return {
+    passiveState: st,
+    logTexts: results.map(
+      (r) => `${characters[r.oraculoId]?.name ?? "Oráculo"}: ${r.note} (${actorName} fez ${kind})`,
+    ),
+  };
 }
 
 export type Role = "jogador" | "mestre";
@@ -574,15 +700,34 @@ type AppState = {
   armCavaleiroInvestida: (characterId: string) => void;
   /** Monge — Meditação: adia o turno (perde a vez, ataca no fim da rodada com +20% do ATK). */
   meditateMonge: (characterId: string) => void;
+  /** Oráculo — Presságio: prever é a ação do turno (escolhe 1 inimigo + tipo da próxima ação dele; gasta o turno). */
+  predictOraculo: (characterId: string, targetId: string, kind: OraculoPrediction) => void;
+  /** Armadilheiro — Armadilha Mortal: preparar é a ação do turno (casa do grid escolhida no painel, máx. 3 ativas). */
+  prepareArmadilha: (characterId: string, x: number, y: number) => void;
+  /** Armadilheiro: armadilha disparada fica pendente e SÓ o mestre da mesa escolhe o tipo na ativação. */
+  resolveArmadilha: (pendingId: string, tipo: ArmadilhaTipo) => void;
+  /** Necromante — Servos da Morte: reviver é a ação do turno. Com 3 Almas (consome 3) revive 1 inimigo derrotado como Servo com 50% dos atributos (máx. 3 Servos); o Servo entra na ordem logo depois do Necromante e age na vez dele. Quem clica é quem controla o Necromante (jogador ou mestre operando o painel) — não é concessão do mestre, porque nasce da passiva e custa as Almas do jogador. */
+  reviveNecromanteServo: (characterId: string, targetId: string) => boolean;
+  /** Necromante: com 15 Almas (consome as 15) revive 1 aliado derrotado com 10 HP; ele volta na ordem logo depois do Necromante. Também é a ação do turno. */
+  reviveNecromanteAlly: (characterId: string, targetId: string) => boolean;
+  /** Invocador — Vínculo de Invocação: invocar é a ação do turno e custa 10 MP. 1 criatura ativa por Invocador (nova invocação substitui a atual); ela entra na ordem logo depois dele e age na vez dele. Criatura diferente da anterior = +1 stack; com 5 stacks e nível 20, creatureId "aleister" invoca o ALEISTER (dobro dos atributos básicos, consome os 5 stacks). Quem clica é quem controla o Invocador — não é concessão do mestre, porque custa o MP dele. */
+  summonInvocadorCreature: (characterId: string, creatureId: string) => boolean;
   useSombraneco: (characterId: string, targetId: string) => void;
   /** Cavaleiro Celeste — Descida Celestial: ação livre 1x por turno enquanto aéreo (+30% de dano, pousa no chão, não gasta a ação do turno). */
   descidaCelestial: (characterId: string) => void;
   setGladiadorAdversary: (characterId: string, targetId: string) => void;
-  /** Estado escondido mínimo de combate (mestre marca; base do Rastro de Sangue do Caçador — sistema completo é o Batedor). */
+  /** Xamã — Pacto dos Espíritos: escolha do espírito no início da batalha (decisão do Jota, 12/12/2026). Quem escolhe é quem controla o Xamã (jogador dono ou mestre operando o painel) — não é concessão do mestre. Escolhido, fica travado até o fim da batalha (nova escolha é recusada) e reseta com o estado de combate; na próxima batalha escolhe de novo. Sem escolha, nenhum ramo ativo. Retorna se a escolha valeu. */
+  chooseXamaSpirit: (characterId: string, spirit: XamaSpirit) => boolean;
+  /** Estado escondido de combate (mestre marca — ainda não há skill de furtividade; base do Rastro do Caçador e dos Olhos do Predador do Batedor). */
   setCombatHidden: (targetId: string, hidden: boolean) => void;
-  /** Re-varre o Rastro de Sangue de todos os Caçadores em combate (registro só de cada Caçador, sem log compartilhado). */
+  /** Re-varre a detecção de escondidos: Rastro de cada Caçador (registro só dele, sem log) + Olhos do Predador de cada Batedor (revela aos aliados por 2 turnos, com log). */
+  refreshHiddenDetection: () => void;
+  /** Alias de refreshHiddenDetection (nome antigo, do lote do Caçador). */
   refreshCacadorRastro: () => void;
-  setArtificeProject: (characterId: string, tier: 1 | 2 | 3) => void;
+  /** Artífice — Mestre das Criações: criar projeto é a ação do turno e custa 10 MP. Cada projeto (1=1/3, 2=2/3, 3=100% básicos/90% HP-MP; tier 4 = Engenhoca Viva, 175%/100%, após completar os 3) entra na arena como entidade própria, na ordem logo depois do Artífice. Projetos coexistem (1 de cada), ordem obrigatória 1→2→3, destruído pode ser refeito e a Engenhoca soma. Quem clica é quem controla o Artífice — não é concessão do mestre, porque custa o MP dele. */
+  createArtificeProject: (characterId: string, tier: 1 | 2 | 3 | 4) => boolean;
+  /** Duelista — Domínio do Duelo: criar o Clone é a ação do turno e custa 10 EST. O Clone entra com 50% dos atributos, na ordem logo depois do Duelista, controlado por ele; dentro do Domínio ele entra no Domínio (1 Clone por ativação). Quem clica é quem controla o Duelista — não é concessão do mestre, porque custa o EST dele. */
+  createDuelistaClone: (characterId: string) => boolean;
   tryCronomanteRewind: (characterId: string, targetId: string) => void;
   /** Invoca a Rita no combate (Chamado Temporal: 1x por batalha, máx. 3 participações por dia). */
   summonRita: () => boolean;
@@ -1139,6 +1284,154 @@ function ritaParadoxoOpts(
   const ritaId = findRitaId(s.combatParticipants.map((id) => s.characters[id]));
   if (!ritaId) return undefined;
   return { state: s.combatPassiveState, ritaId };
+}
+
+/**
+ * Necromante — Servos da Morte (12/12/2026): o Servo é um personagem
+ * NPC temporário (mesmo padrão da Rita: raça/classe fora do catálogo,
+ * atributos no `allocated` — finalStats devolve exatamente os 50% do
+ * derrotado, sem passiva de raça/classe nem kit do original). O
+ * classId abaixo é o marcador dele: Servo derrotado de novo some, e o
+ * fim do combate (endCombat, vitória/derrota ou novo startCombat)
+ * varre qualquer Servo restante para ele não vazar para a lista de
+ * personagens nem para a próxima batalha.
+ */
+const SERVO_CLASS_ID = "servo-da-morte";
+/** Invocador: mesmo padrão do Servo — criatura invocada (ou ALEISTER)
+ * é personagem NPC temporário com este classId marcador; some ao ser
+ * derrotada/substituída e o fim do combate varre qualquer restante. */
+const SUMMON_CLASS_ID = "criatura-invocada";
+/** Artífice: mesmo padrão do Servo/invocação — projeto (ou Engenhoca
+ * Viva) é personagem NPC temporário com este classId marcador; some
+ * ao ser destruído e o fim do combate varre qualquer restante. */
+const PROJECT_CLASS_ID = "projeto-artifice";
+/** Duelista: mesmo padrão do Servo/invocação/projeto — o Clone é
+ * personagem NPC temporário com este classId marcador; some ao cair,
+ * ao virar o Original (promoção) e na limpeza do fim do combate. */
+const CLONE_CLASS_ID = "clone-duelista";
+
+function sweepByClassId(s: {
+  characters: Record<string, Character>;
+  npcs: Record<string, Character>;
+  combatNpcIds: string[];
+}, classId: string): {
+  characters: Record<string, Character>;
+  npcs: Record<string, Character>;
+  combatNpcIds: string[];
+  removedIds: string[];
+} {
+  const removedIds = [
+    ...new Set([
+      ...Object.values(s.characters),
+      ...Object.values(s.npcs),
+    ].filter((c) => c.classId === classId).map((c) => c.id)),
+  ];
+  if (removedIds.length === 0) return { ...s, removedIds };
+  const characters = { ...s.characters };
+  const npcs = { ...s.npcs };
+  for (const id of removedIds) {
+    delete characters[id];
+    delete npcs[id];
+  }
+  return {
+    characters,
+    npcs,
+    combatNpcIds: s.combatNpcIds.filter((id) => !removedIds.includes(id)),
+    removedIds,
+  };
+}
+
+function sweepServos(s: {
+  characters: Record<string, Character>;
+  npcs: Record<string, Character>;
+  combatNpcIds: string[];
+}) {
+  return sweepByClassId(s, SERVO_CLASS_ID);
+}
+
+/** Varre todos os temporários (Servos do Necromante + invocações do
+ * Invocador + projetos do Artífice + Clones do Duelista) — usado no
+ * início/fim do combate. */
+function sweepTemporaries(s: {
+  characters: Record<string, Character>;
+  npcs: Record<string, Character>;
+  combatNpcIds: string[];
+}) {
+  const servos = sweepServos(s);
+  const summons = sweepByClassId(servos, SUMMON_CLASS_ID);
+  const projects = sweepByClassId(summons, PROJECT_CLASS_ID);
+  const clones = sweepByClassId(projects, CLONE_CLASS_ID);
+  return {
+    ...clones,
+    removedIds: [...servos.removedIds, ...summons.removedIds, ...projects.removedIds, ...clones.removedIds],
+  };
+}
+
+/** Casa livre perto do Necromante para o Servo/aliado revivido entrar. */
+function freeCellNear(
+  positions: Record<string, { x: number; y: number }>,
+  anchorId: string,
+): { x: number; y: number } {
+  const anchor = positions[anchorId] ?? { x: 1, y: 5 };
+  const occupied = new Set(Object.values(positions).map((p) => `${p.x},${p.y}`));
+  for (let r = 1; r <= 4; r += 1) {
+    for (let dx = -r; dx <= r; dx += 1) {
+      for (let dy = -r; dy <= r; dy += 1) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+        const pos = clampArenaPos(anchor.x + dx, anchor.y + dy);
+        if (!occupied.has(`${pos.x},${pos.y}`)) return pos;
+      }
+    }
+  }
+  return clampArenaPos(anchor.x + 1, anchor.y);
+}
+
+/**
+ * Ordem de combate com o recém-chegado logo depois do Necromante (e
+ * depois dos Servos dele que já estavam colados ali, para os Servos
+ * agirem na ordem em que foram revividos). É assim que o Servo "age na
+ * vez do Necromante": reviver gasta a ação do turno dele e o próximo
+ * da ordem é o Servo, controlado por quem controla o Necromante.
+ */
+function orderAfterNecromante(
+  order: string[],
+  necromanteId: string,
+  newcomerId: string,
+  servoIds: string[],
+): string[] {
+  const without = order.filter((id) => id !== newcomerId);
+  let idx = without.indexOf(necromanteId);
+  if (idx < 0) return [...without, newcomerId];
+  while (idx + 1 < without.length && servoIds.includes(without[idx + 1])) idx += 1;
+  return [...without.slice(0, idx + 1), newcomerId, ...without.slice(idx + 1)];
+}
+
+/** Personagem da classe vivo, na vez dele, sem efeito incapacitante
+ * (mesmo padrão do prever/preparar; usado por Necromante e Invocador). */
+function classTurnGuard(s: AppState, characterId: string, classId: string): Character | null {
+  if (!s.combatActive || s.combatMode !== "normal") return null;
+  const ch = s.characters[characterId];
+  if (!ch || ch.classId !== classId || ch.current.hp <= 0) return null;
+  if (!s.combatParticipants.includes(characterId)) return null;
+  if (s.attackerId !== characterId) return null;
+  if (s.combatOrder.length > 0 && s.combatOrder[s.combatTurnIndex] !== characterId) return null;
+  const blocked = s.combatStatusEffects.some(
+    (effect) =>
+      effect.targetId === characterId && effect.stacks > 0 &&
+      ["stun", "freeze", "immobilize"].includes(effect.id),
+  );
+  return blocked ? null : ch;
+}
+
+function necromanteTurnGuard(s: AppState, characterId: string): Character | null {
+  return classTurnGuard(s, characterId, "necromante");
+}
+
+function clonePassiveState(s: AppState): PassiveCombatState {
+  return {
+    ...s.combatPassiveState,
+    entries: s.combatPassiveState.entries.map((e) => ({ ...e, meta: { ...e.meta } })),
+  };
 }
 
 export const usePlatis = create<AppState>()(
@@ -1876,8 +2169,36 @@ export const usePlatis = create<AppState>()(
           x: state.combatEnemies[id] ? 14 : 1,
           y: 2,
         };
-        const target = clampArenaPos(x, y);
+        const intended = clampArenaPos(x, y);
+        // Ilusionista — Inversão Sensorial (12/12/2026): quem está com
+        // o efeito `inversao` move espelhado em relação à casa atual
+        // (esquerda↔direita, frente↔trás — mirrorArenaPos). O custo é
+        // o do deslocamento REAL (espelhado): espelho preso na borda
+        // custa menos, e espelho de 0 casas (já na borda) não move nem
+        // gasta movimento. Casa de destino ocupada não bloqueia —
+        // igual ao movimento normal. Empurrão forçado (Investida) não
+        // passa por aqui e não é espelhado. Direção gravada (Assassino),
+        // Passo de Dança, previsão do Oráculo e Domínio da Lança leem o
+        // destino real, como em qualquer movimento.
+        const inverted = state.combatStatusEffects.some(
+          (e) => e.targetId === id && e.id === "inversao" && e.stacks > 0,
+        );
+        const target = inverted ? mirrorArenaPos(from, intended) : intended;
         const cost = movementCost(from, target);
+        if (inverted && (intended.x !== from.x || intended.y !== from.y)) {
+          const moverName =
+            state.characters[id]?.name ?? state.combatEnemies[id]?.name ?? id;
+          set({
+            combatLog: [{
+              id: uid("lg"),
+              at: Date.now(),
+              kind: "passive" as const,
+              text: cost === 0
+                ? `Inversão Sensorial: ${moverName} tenta se mover, mas o espelho bate na borda da arena e ele fica na casa (${from.x},${from.y})`
+                : `Inversão Sensorial: ${moverName} tenta ir para (${intended.x},${intended.y}), mas vai para (${target.x},${target.y})`,
+            }, ...get().combatLog].slice(0, 80),
+          });
+        }
         if (cost === 0) return;
         // Limite de movimento: 5 casas por turno (ver combat-arena.ts).
         // Sem registro, o participante ainda tem o turno cheio.
@@ -1920,6 +2241,27 @@ export const usePlatis = create<AppState>()(
           }
         }
 
+        // Oráculo — Presságio (12/12/2026): mover o token é a ação
+        // "movimento" — resolve previsões pendentes sobre quem moveu
+        // (personagem ou inimigo; o mestre mover o inimigo conta como
+        // ele se movendo). Empurrão forçado (Investida) não passa por
+        // aqui e não resolve. Movimento de 0 casas já retornou acima.
+        {
+          const cur = get();
+          const resolved = resolveOraculoPredictions(
+            cur.combatPassiveState, cur.characters, cur.combatEnemies, id, "movimento",
+          );
+          if (resolved) {
+            set({
+              combatPassiveState: resolved.passiveState,
+              combatLog: [
+                ...resolved.logTexts.map((text) => ({ id: uid("lg"), at: Date.now(), kind: "passive" as const, text })),
+                ...get().combatLog,
+              ].slice(0, 80),
+            });
+          }
+        }
+
         // Lanceiro — Domínio da Lança (11/12/2026): se um INIMIGO cruzar
         // a fronteira do alcance da lança (2 casas, Manhattan — decisão
         // do Jota: o ataque básico é de 2 quadrados), entrando ou
@@ -1939,6 +2281,9 @@ export const usePlatis = create<AppState>()(
           for (const pid of st.combatParticipants) {
             const lanceiro = st.characters[pid];
             if (!lanceiro || lanceiro.classId !== "lanceiro" || lanceiro.current.hp <= 0) continue;
+            // Domínio do Duelo: inimigo dentro do Domínio não arma
+            // a lança de quem está fora (nem vice-versa).
+            if (!classDuelistaCanInteract(st.combatPassiveState, pid, id)) continue;
             const r = classLanceiroOnEnemyMove(
               st.combatPassiveState,
               lanceiro,
@@ -1956,6 +2301,51 @@ export const usePlatis = create<AppState>()(
               combatPassiveState: get().combatPassiveState,
               combatLog: [...lanceiroLogs, ...get().combatLog].slice(0, 80),
             });
+          }
+        }
+
+        // Armadilheiro — Armadilha Mortal (12/12/2026): pisar na casa
+        // de destino dispara a(s) armadilha(s) escondida(s) nela —
+        // QUALQUER personagem (aliado, inimigo ou o próprio
+        // Armadilheiro; padrão aprovado). A armadilha é destruída e
+        // fica PENDENTE: o tipo é escolhido na ativação pelo mestre
+        // da mesa (resolveArmadilha, botões só do mestre no painel).
+        // Só a casa de DESTINO conta (o movimento é um salto dentro
+        // do orçamento de casas, sem caminho casa a casa) e empurrão
+        // forçado (Investida) não passa por aqui — mesmo padrão do
+        // Passo de Dança/previsão do Oráculo. O ATK fotografado é o
+        // da ficha do dono (finalStats) no momento do disparo. As
+        // "armadilhas" de mapa (evento aleatório, `trap`) são outro
+        // sistema e não têm relação com a classe.
+        {
+          const cur = get();
+          const mover = cur.characters[id] ?? cur.combatEnemies[id];
+          if (cur.combatMode === "normal" && mover && mover.current.hp > 0) {
+            const trapsHere = classArmadilheiroTraps(cur.combatPassiveState)
+              .filter((t) => t.x === target.x && t.y === target.y);
+            if (trapsHere.length) {
+              const atkByOwner: Record<string, number> = {};
+              for (const t of trapsHere) {
+                const owner = cur.characters[t.ownerId];
+                atkByOwner[t.ownerId] = owner ? finalStats(owner).atk : 0;
+              }
+              const st = { ...cur.combatPassiveState, entries: cur.combatPassiveState.entries.map((e) => ({ ...e, meta: { ...e.meta } })) };
+              const pendings = classArmadilheiroStepOn(st, id, target.x, target.y, atkByOwner);
+              if (pendings.length) {
+                set({
+                  combatPassiveState: st,
+                  combatLog: [
+                    ...pendings.map((pend) => ({
+                      id: uid("lg"),
+                      at: Date.now(),
+                      kind: "passive" as const,
+                      text: `Armadilha Mortal disparou: ${mover.name} pisou numa armadilha de ${cur.characters[pend.ownerId]?.name ?? "Armadilheiro"} — o mestre escolhe o tipo (Explosiva, Imobilizadora ou Serrilha).`,
+                    })),
+                    ...get().combatLog,
+                  ].slice(0, 80),
+                });
+              }
+            }
           }
         }
 
@@ -1981,6 +2371,14 @@ export const usePlatis = create<AppState>()(
           }
         }
         if (logs.length) set({ combatLog: [...logs, ...get().combatLog].slice(0, 80) });
+
+        // Batedor — Olhos do Predador (12/12/2026): mover pode pôr o
+        // Batedor a até 6 casas de um escondido (ou o escondido pode
+        // entrar no alcance dele) — re-varre a detecção a cada
+        // movimento, mesmo padrão do Domínio da Lança. Empurrão
+        // forçado (Investida) não passa por aqui; a revelação então
+        // sai na próxima varredura (nextTurn/movimento/esconder).
+        get().refreshHiddenDetection();
       },
 
       setAllowBossEscape: (value) => {
@@ -3626,8 +4024,26 @@ export const usePlatis = create<AppState>()(
       },
 
       startCombat: () => {
-        const s = get();
+        let s = get();
         if (s.role !== "mestre") return;
+        // Necromante/Invocador/Artífice: temporário de batalha anterior
+        // nunca entra na nova (rede de segurança além da limpeza no
+        // fim do combate).
+        const sweptServos = sweepTemporaries(s);
+        if (sweptServos.removedIds.length > 0) {
+          set({
+            characters: sweptServos.characters,
+            npcs: sweptServos.npcs,
+            combatNpcIds: sweptServos.combatNpcIds,
+            combatParticipants: s.combatParticipants.filter(
+              (id) => !sweptServos.removedIds.includes(id),
+            ),
+            slots: s.slots.map((id) =>
+              id && sweptServos.removedIds.includes(id) ? null : id,
+            ),
+          });
+          s = get();
+        }
 
         const allParticipants = [...new Set([
           ...s.combatParticipants,
@@ -3732,6 +4148,12 @@ export const usePlatis = create<AppState>()(
             if (e) startNotes.push(ch.name+": "+e);
             const m = classMarioneteCombatStart(passiveState, ch, finalStats(ch).hp);
             if (m) startNotes.push(ch.name+": "+m);
+            // Xamã: a escolha do espírito é no início da batalha, no
+            // painel de combate — avisa no log para não passar batido
+            // (sem escolha, nenhum ramo do Pacto fica ativo).
+            if (ch.classId === "xama") {
+              startNotes.push(`${ch.name}: Pacto dos Espíritos — escolha o espírito no painel de combate (vale até o fim desta batalha, sem troca durante ela)`);
+            }
           }
           if (bufaoNote) startNotes.push(`${ch.name}: ${bufaoNote}`);
           if (ch.raceId === "orc") {
@@ -3857,6 +4279,438 @@ export const usePlatis = create<AppState>()(
         get().nextTurn();
       },
 
+      // Oráculo — Presságio (padrão aprovado pelo Jota, 12/12/2026):
+      // prever é a AÇÃO DO TURNO. Na vez dele, o Oráculo escolhe 1
+      // inimigo (o defensor selecionado no painel — personagem em
+      // duelo PvP ou inimigo do PvE; o motor não tem times, então
+      // qualquer outro participante vivo pode ser o previsto) e o
+      // tipo da próxima ação dele: ataque, movimento ou skill.
+      // Prever gasta o turno (nextTurn, mesmo padrão do Meditar) —
+      // se o próximo da ordem for o inimigo previsto, a ação dele
+      // (o ataque automático do PvE) já resolve a previsão. Só vale
+      // no combate normal, na vez do Oráculo, vivo e sem efeito
+      // incapacitante. Prever de novo substitui a previsão pendente.
+      predictOraculo: (characterId, targetId, kind) => {
+        const s = get();
+        if (!s.combatActive || s.combatMode !== "normal") return;
+        const ch = s.characters[characterId];
+        if (!ch || ch.classId !== "oraculo" || ch.current.hp <= 0) return;
+        if (s.attackerId !== characterId) return;
+        if (s.combatOrder.length > 0 && s.combatOrder[s.combatTurnIndex] !== characterId) return;
+        if (!s.combatParticipants.includes(targetId) || targetId === characterId) return;
+        const target = s.characters[targetId] ?? s.combatEnemies[targetId];
+        if (!target || target.current.hp <= 0) return;
+        const blocked = s.combatStatusEffects.some(
+          (effect) =>
+            effect.targetId === characterId && effect.stacks > 0 &&
+            ["stun", "freeze", "immobilize"].includes(effect.id),
+        );
+        if (blocked) return;
+        const st = { ...s.combatPassiveState, entries: s.combatPassiveState.entries.map((e) => ({ ...e, meta: { ...e.meta } })) };
+        const r = classOraculoPredict(st, ch, targetId, kind);
+        if (!r.armed) return;
+        set({
+          combatPassiveState: st,
+          combatLog: [{ id: uid("lg"), at: Date.now(), kind: "system" as const, text: `${ch.name} prevê a próxima ação de ${target.name}: ${r.note}. Prever gastou a ação do turno.` }, ...s.combatLog].slice(0, 80),
+        });
+        get().nextTurn();
+      },
+
+      // Armadilheiro — Armadilha Mortal (padrão aprovado pelo Jota,
+      // 12/12/2026): preparar é a AÇÃO DO TURNO. Na vez dele, o
+      // Armadilheiro escolhe uma casa do grid (clique no grid do
+      // painel, sem tela nova) e a armadilha fica escondida nela —
+      // jogadores não veem a casa (nem o log diz onde foi; só a
+      // contagem), o mestre vê as casas no painel. Máx. 3 ativas;
+      // preparar na casa de uma armadilha própria ou com 3 ativas
+      // não gasta o turno. Só combate normal, vivo e sem efeito
+      // incapacitante (mesmo padrão do prever do Oráculo).
+      prepareArmadilha: (characterId, x, y) => {
+        const s = get();
+        if (!s.combatActive || s.combatMode !== "normal") return;
+        const ch = s.characters[characterId];
+        if (!ch || ch.classId !== "armadilheiro" || ch.current.hp <= 0) return;
+        if (s.attackerId !== characterId) return;
+        if (s.combatOrder.length > 0 && s.combatOrder[s.combatTurnIndex] !== characterId) return;
+        const blocked = s.combatStatusEffects.some(
+          (effect) =>
+            effect.targetId === characterId && effect.stacks > 0 &&
+            ["stun", "freeze", "immobilize"].includes(effect.id),
+        );
+        if (blocked) return;
+        const pos = clampArenaPos(x, y);
+        const st = { ...s.combatPassiveState, entries: s.combatPassiveState.entries.map((e) => ({ ...e, meta: { ...e.meta } })) };
+        const r = classArmadilheiroPrepare(st, ch, pos.x, pos.y);
+        if (!r.ok) {
+          set({
+            combatLog: [{ id: uid("lg"), at: Date.now(), kind: "system" as const, text: `${ch.name} não preparou a armadilha: ${r.note ?? "não foi possível"}.` }, ...s.combatLog].slice(0, 80),
+          });
+          return;
+        }
+        set({
+          combatPassiveState: st,
+          combatLog: [{ id: uid("lg"), at: Date.now(), kind: "system" as const, text: `${ch.name} prepara uma armadilha escondida (${r.count}/3). Preparar gastou a ação do turno.` }, ...s.combatLog].slice(0, 80),
+        });
+        get().nextTurn();
+      },
+
+      // Armadilheiro: o tipo é escolhido NA ATIVAÇÃO, pelo MESTRE DA
+      // MESA (padrão aprovado) — a armadilha disparada fica pendente
+      // e só role === "mestre" resolve (mesma trava da Rita e do
+      // rank de fera/marionete; os botões também só aparecem para o
+      // mestre). Explosiva: 25% do ATK fotografado no disparo, dano
+      // direto (personagem via applyDamage, inimigo direto no HP —
+      // padrão da colisão do Cavaleiro). Imobilizadora: −4 AGI por
+      // 2 turnos via Lentidão com 2 stacks (−2 AGI/stack na conta de
+      // atributos; a Dança da Morte do Dançarino bloqueia, como
+      // qualquer efeito que reduz AGI). Serrilha: Sangramento por
+      // 2 turnos (efeito padrão). Vítima já caída: consome sem efeito.
+      resolveArmadilha: (pendingId, tipo) => {
+        const s = get();
+        if (s.role !== "mestre") return;
+        if (!s.combatActive || s.combatMode !== "normal") return;
+        const st = { ...s.combatPassiveState, entries: s.combatPassiveState.entries.map((e) => ({ ...e, meta: { ...e.meta } })) };
+        const r = classArmadilheiroResolve(st, pendingId, tipo);
+        if (!r.ok || !r.victimId || !r.tipo) return;
+        const ownerName = s.characters[r.ownerId ?? ""]?.name ?? "Armadilheiro";
+        const victim = s.characters[r.victimId] ?? s.combatEnemies[r.victimId];
+        set({ combatPassiveState: st });
+        if (!victim || victim.current.hp <= 0) {
+          set({
+            combatLog: [{ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `Armadilha Mortal de ${ownerName}: ${r.label} — a vítima já caiu, sem efeito.` }, ...get().combatLog].slice(0, 80),
+          });
+          return;
+        }
+        let detail = "";
+        if (r.tipo === "explosiva") {
+          const amt = r.damage ?? 0;
+          const victimCh = get().characters[r.victimId];
+          if (victimCh) {
+            const applied = applyDamage(victimCh, amt, { paradoxo: ritaParadoxoOpts(get()) });
+            get().patchCharacter(r.victimId, { current: applied.ch.current });
+          } else {
+            const victimEn = get().combatEnemies[r.victimId];
+            if (victimEn) {
+              set({
+                combatEnemies: {
+                  ...get().combatEnemies,
+                  [r.victimId]: { ...victimEn, current: { ...victimEn.current, hp: Math.max(0, victimEn.current.hp - amt) } },
+                },
+              });
+            }
+          }
+          detail = `${victim.name} sofre ${amt} de dano (25% do ATK de ${ownerName})`;
+        } else if (r.tipo === "imobilizadora") {
+          const applied = get().applyCombatStatusEffect("slow", r.victimId, { stacks: 2, duration: 2, sourceId: r.ownerId });
+          detail = applied
+            ? `${victim.name} fica com −4 AGI por 2 turnos`
+            : `${victim.name} resistiu ao −4 AGI`;
+        } else {
+          const applied = get().applyCombatStatusEffect("bleeding", r.victimId, { duration: 2, sourceId: r.ownerId });
+          detail = applied
+            ? `${victim.name} fica com Sangramento por 2 turnos`
+            : `${victim.name} resistiu ao Sangramento`;
+        }
+        set({
+          combatLog: [{ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `Armadilha Mortal de ${ownerName} (${r.label}): ${detail}.` }, ...get().combatLog].slice(0, 80),
+        });
+      },
+
+      // Necromante — Servos da Morte (padrão aprovado pelo Jota,
+      // 12/12/2026): reviver é a AÇÃO DO TURNO do Necromante (mesmo
+      // padrão do prever do Oráculo e do preparar do Armadilheiro).
+      // Com 3 Almas (consome 3) ele revive 1 inimigo derrotado como
+      // Servo com 50% dos atributos dele, máx. 3 Servos ativos. O
+      // Servo é um personagem NPC novo (o original continua derrotado
+      // e o cadáver é consumido — não revive de novo), entra na arena
+      // ao lado do Necromante e na ordem logo depois dele: o próximo
+      // turno é o do Servo, controlado por quem controla o
+      // Necromante na mesa (ataque básico e movimento pelo painel,
+      // como a Rita; sem skills do original). Quem clica é quem
+      // controla o Necromante — jogador ou mestre operando o painel —
+      // e NÃO é concessão do mestre (diferente da fera/marionete e da
+      // Rita): nasce da passiva do jogador e custa as Almas dele.
+      // Alvo: cadáver registrado no golpe final — inimigo do PvE
+      // (combatEnemies) ou personagem caído (rival no PvP; o motor
+      // não tem times, então quem clica decide se o personagem caído
+      // era inimigo, aqui, ou aliado, no reviveNecromanteAlly).
+      // Servo derrotado de novo some e libera a vaga (bloco de abate
+      // do rollCombat); fim do combate limpa os Servos.
+      reviveNecromanteServo: (characterId, targetId) => {
+        const s = get();
+        const ch = necromanteTurnGuard(s, characterId);
+        if (!ch || targetId === characterId) return false;
+        if (s.combatParticipants.includes(targetId)) return false;
+        const fail = (text: string) => {
+          set({
+            combatLog: [{ id: uid("lg"), at: Date.now(), kind: "system" as const, text }, ...get().combatLog].slice(0, 80),
+          });
+          return false;
+        };
+        const corpse = classNecromanteCorpses(s.combatPassiveState).find((c) => c.id === targetId);
+        const sourceEnemy = s.combatEnemies[targetId];
+        const sourceChar = s.characters[targetId];
+        const source = sourceEnemy ?? sourceChar;
+        if (!corpse || !source || source.current.hp > 0) {
+          return fail(`${ch.name} não reviveu o Servo: esse cadáver não está disponível.`);
+        }
+        if (sourceChar?.classId === SERVO_CLASS_ID) {
+          return fail(`${ch.name} não reviveu o Servo: um Servo caído se desfaz, não volta.`);
+        }
+        const myServos = classNecromanteServos(s.combatPassiveState, characterId);
+        if (myServos.length >= NECROMANTE_MAX_SERVOS) {
+          return fail(`${ch.name} já tem ${NECROMANTE_MAX_SERVOS} Servos — um precisa cair para reviver outro.`);
+        }
+        const almas = classNecromanteAlmas(s.combatPassiveState, characterId);
+        if (almas < NECROMANTE_SERVO_ALMA_COST) {
+          return fail(`${ch.name} precisa de ${NECROMANTE_SERVO_ALMA_COST} Almas para reviver um Servo (tem ${almas}).`);
+        }
+        const sourceStats = sourceEnemy ? sourceEnemy.stats : finalStats(sourceChar!);
+        const servoStats = classNecromanteServoStats(sourceStats);
+        const base = createCharacter({
+          name: `Servo de ${source.name}`,
+          gender: sourceChar?.gender ?? "masculino",
+          raceId: SERVO_CLASS_ID,
+          classId: SERVO_CLASS_ID,
+          affinityId: sourceChar?.affinityId ?? "trevas",
+          image: source.image,
+        });
+        const servo: Character = {
+          ...base,
+          level: source.level,
+          allocated: { ...servoStats },
+          current: { hp: servoStats.hp, mp: servoStats.mp, est: servoStats.est, san: servoStats.san },
+          skills: [],
+          personalPassive: {
+            name: "Servo da Morte",
+            description: `Servo de ${ch.name}: ${source.name} revivido com 50% dos atributos. Age logo depois do Necromante, controlado por ele. Some ao ser derrotado ou no fim do combate.`,
+            stacks: 0,
+          },
+        };
+        const st = clonePassiveState(s);
+        const spend = classNecromanteSpendAlmas(st, ch, NECROMANTE_SERVO_ALMA_COST);
+        if (!spend.ok) return fail(`${ch.name} não reviveu o Servo: ${spend.note ?? "Almas insuficientes"}.`);
+        classNecromanteConsumeCorpse(st, targetId);
+        classNecromanteRegisterServo(st, ch, servo.id, targetId, source.name);
+        const combatOrder = orderAfterNecromante(
+          s.combatOrder, characterId, servo.id, myServos.map((sv) => sv.servoId),
+        );
+        set({
+          characters: { ...s.characters, [servo.id]: servo },
+          npcs: { ...s.npcs, [servo.id]: servo },
+          combatNpcIds: [...new Set([...s.combatNpcIds, servo.id])],
+          combatParticipants: [...s.combatParticipants, servo.id],
+          combatOrder,
+          combatTurnIndex: combatOrder.indexOf(characterId),
+          combatPositions: { ...s.combatPositions, [servo.id]: freeCellNear(s.combatPositions, characterId) },
+          combatMovement: { ...s.combatMovement, [servo.id]: MOVE_PER_TURN },
+          combatPassiveState: st,
+          combatLog: [{
+            id: uid("lg"), at: Date.now(), kind: "passive" as const,
+            text: `${ch.name} consome ${NECROMANTE_SERVO_ALMA_COST} Almas (${spend.almas}/15) e revive ${source.name} como Servo com 50% dos atributos (${myServos.length + 1}/${NECROMANTE_MAX_SERVOS} Servos) — ele age logo depois do Necromante. Reviver gastou a ação do turno.`,
+          }, ...s.combatLog].slice(0, 80),
+        });
+        get().nextTurn();
+        return true;
+      },
+
+      // Necromante: com 15 Almas (consome as 15 — leitura documentada:
+      // "ao alcançar 15 Almas" + custo do Servo de 3 por uso; sem
+      // consumir, reviveria aliado todo turno) revive 1 aliado
+      // derrotado com 10 HP. Também é a ação do turno; o aliado volta
+      // na ordem logo depois do Necromante (MP/EST/SAN como estavam
+      // ao cair) e o cadáver é consumido.
+      reviveNecromanteAlly: (characterId, targetId) => {
+        const s = get();
+        const ch = necromanteTurnGuard(s, characterId);
+        if (!ch || targetId === characterId) return false;
+        if (s.combatParticipants.includes(targetId)) return false;
+        const fail = (text: string) => {
+          set({
+            combatLog: [{ id: uid("lg"), at: Date.now(), kind: "system" as const, text }, ...get().combatLog].slice(0, 80),
+          });
+          return false;
+        };
+        const corpse = classNecromanteCorpses(s.combatPassiveState).find((c) => c.id === targetId);
+        const ally = s.characters[targetId];
+        if (!corpse || corpse.kind !== "character" || !ally || ally.current.hp > 0) {
+          return fail(`${ch.name} não reviveu o aliado: esse cadáver não está disponível.`);
+        }
+        if (ally.classId === SERVO_CLASS_ID) {
+          return fail(`${ch.name} não reviveu o aliado: Servo caído se desfaz, não volta como aliado.`);
+        }
+        const almas = classNecromanteAlmas(s.combatPassiveState, characterId);
+        if (almas < NECROMANTE_ALLY_ALMA_COST) {
+          return fail(`${ch.name} precisa de ${NECROMANTE_ALLY_ALMA_COST} Almas para reviver um aliado (tem ${almas}).`);
+        }
+        const st = clonePassiveState(s);
+        const spend = classNecromanteSpendAlmas(st, ch, NECROMANTE_ALLY_ALMA_COST);
+        if (!spend.ok) return fail(`${ch.name} não reviveu o aliado: ${spend.note ?? "Almas insuficientes"}.`);
+        classNecromanteConsumeCorpse(st, targetId);
+        const hp = Math.min(NECROMANTE_ALLY_REVIVE_HP, finalStats(ally).hp);
+        const revived: Character = { ...ally, current: { ...ally.current, hp } };
+        const myServos = classNecromanteServos(st, characterId);
+        const combatOrder = orderAfterNecromante(
+          s.combatOrder, characterId, targetId, myServos.map((sv) => sv.servoId),
+        );
+        set({
+          characters: { ...s.characters, [targetId]: revived },
+          combatParticipants: [...s.combatParticipants, targetId],
+          combatOrder,
+          combatTurnIndex: combatOrder.indexOf(characterId),
+          combatPositions: { ...s.combatPositions, [targetId]: freeCellNear(s.combatPositions, characterId) },
+          combatMovement: { ...s.combatMovement, [targetId]: MOVE_PER_TURN },
+          combatPassiveState: st,
+          combatLog: [{
+            id: uid("lg"), at: Date.now(), kind: "passive" as const,
+            text: `${ch.name} consome ${NECROMANTE_ALLY_ALMA_COST} Almas (${spend.almas}/15) e revive ${ally.name} com ${hp} HP — ele age logo depois do Necromante. Reviver gastou a ação do turno.`,
+          }, ...s.combatLog].slice(0, 80),
+        });
+        get().nextTurn();
+        return true;
+      },
+
+      // Invocador — Vínculo de Invocação + ALEISTER (padrão aprovado
+      // pelo Jota, 12/12/2026; custo/lista/limite decididos na
+      // implementação e documentados em invocador.md): invocar é a
+      // AÇÃO DO TURNO do Invocador e custa 10 MP (inclusive o
+      // ALEISTER). A criatura entra na arena como personagem aliado
+      // (padrão do Servo do Necromante: NPC temporário, atributos no
+      // `allocated`, sem skills/passiva própria, ataque básico e
+      // movimento pelo painel), na ordem logo depois do Invocador —
+      // o próximo turno é o dela, controlada por quem controla o
+      // Invocador. Máx. 1 invocação ativa por Invocador: invocar
+      // outra substitui a atual (ela se desfaz, sem reembolso), o
+      // que permite alternar criaturas para juntar stacks. Criatura
+      // diferente da anterior = +1 stack (a primeira conta); repetir
+      // a mesma não dá stack. Com 5 stacks e nível 20, creatureId
+      // "aleister" invoca o ALEISTER com o dobro dos atributos
+      // básicos atuais do Invocador (HP/MP/EST/SAN a 100%),
+      // consumindo os 5 stacks. Quem clica é quem controla o
+      // Invocador — jogador ou mestre operando o painel — e NÃO é
+      // concessão do mestre (diferente da fera/marionete e da Rita):
+      // nasce da passiva do jogador e custa o MP dele. Falha (MP
+      // insuficiente, criatura inválida, ALEISTER travado) não gasta
+      // turno, MP nem stacks. Invocação derrotada some (bloco de
+      // abate do rollCombat); fim do combate limpa as invocações.
+      summonInvocadorCreature: (characterId, creatureId) => {
+        const s = get();
+        const ch = classTurnGuard(s, characterId, "invocador");
+        if (!ch) return false;
+        const fail = (text: string) => {
+          set({
+            combatLog: [{ id: uid("lg"), at: Date.now(), kind: "system" as const, text }, ...get().combatLog].slice(0, 80),
+          });
+          return false;
+        };
+        const isAleister = creatureId === INVOCADOR_ALEISTER_ID;
+        const creature = isAleister ? null : classInvocadorCreature(creatureId);
+        if (!isAleister && !creature) {
+          return fail(`${ch.name} não invocou: criatura desconhecida.`);
+        }
+        if (isAleister && !classInvocadorCanAleister(s.combatPassiveState, ch)) {
+          const stacks = classInvocadorStacks(s.combatPassiveState, characterId);
+          return fail(stacks < INVOCADOR_MAX_STACKS
+            ? `${ch.name} não invocou o ALEISTER: exige ${INVOCADOR_MAX_STACKS} stacks (tem ${stacks}).`
+            : `${ch.name} não invocou o ALEISTER: exige nível ${INVOCADOR_ALEISTER_LEVEL} (está no nível ${ch.level}, com ${stacks} stacks).`);
+        }
+        if (ch.current.mp < INVOCADOR_SUMMON_MP_COST) {
+          return fail(`${ch.name} precisa de ${INVOCADOR_SUMMON_MP_COST} MP para invocar (tem ${ch.current.mp}).`);
+        }
+        const ownerStats = finalStats(ch);
+        const summonStats = isAleister
+          ? classInvocadorAleisterStats(ownerStats)
+          : classInvocadorCreatureStats(ownerStats, creatureId)!;
+        const creatureName = isAleister ? "ALEISTER" : creature!.name;
+        const base = createCharacter({
+          name: creatureName,
+          gender: ch.gender,
+          raceId: SUMMON_CLASS_ID,
+          classId: SUMMON_CLASS_ID,
+          affinityId: ch.affinityId,
+        });
+        const summon: Character = {
+          ...base,
+          level: ch.level,
+          allocated: { ...summonStats },
+          current: { hp: summonStats.hp, mp: summonStats.mp, est: summonStats.est, san: summonStats.san },
+          skills: [],
+          personalPassive: {
+            name: isAleister ? "ALEISTER, AQUELE QUE INVOKA" : "Vínculo de Invocação",
+            description: isAleister
+              ? `Invocação especial de ${ch.name}: dobro dos atributos básicos atuais dele. Age logo depois do Invocador, controlado por ele. Some ao ser derrotado, substituído ou no fim do combate.`
+              : `${creatureName} invocado por ${ch.name} (${creature!.detail}; atributos derivados dos do Invocador). Age logo depois do Invocador, controlado por ele. Some ao ser derrotado, substituído ou no fim do combate.`,
+            stacks: 0,
+          },
+        };
+        const st = clonePassiveState(s);
+        // Stacks: criatura comum diferente da anterior = +1; ALEISTER
+        // consome os 5 (a "anterior" passa a ser ele).
+        const stackNote = isAleister
+          ? classInvocadorConsumeAleister(st, ch).note
+          : classInvocadorOnSummon(st, ch, creatureId).note;
+        // Limite de 1 ativa: a invocação anterior deste Invocador se
+        // desfaz (sai de personagens/NPCs/participantes/ordem/grid).
+        const replaced = classInvocadorSummons(st, characterId);
+        const replacedIds = replaced.map((r) => r.summonId);
+        for (const r of replaced) classInvocadorRemoveSummon(st, r.summonId);
+        classInvocadorRegisterSummon(st, ch, summon.id, creatureId, creatureName);
+        const characters = { ...s.characters };
+        const npcs = { ...s.npcs };
+        for (const id of replacedIds) {
+          delete characters[id];
+          delete npcs[id];
+        }
+        characters[characterId] = {
+          ...ch,
+          current: { ...ch.current, mp: ch.current.mp - INVOCADOR_SUMMON_MP_COST },
+        };
+        characters[summon.id] = summon;
+        npcs[summon.id] = summon;
+        const combatPositions = { ...s.combatPositions };
+        const combatMovement = { ...s.combatMovement };
+        for (const id of replacedIds) {
+          delete combatPositions[id];
+          delete combatMovement[id];
+        }
+        combatPositions[summon.id] = freeCellNear(combatPositions, characterId);
+        combatMovement[summon.id] = MOVE_PER_TURN;
+        const combatOrder = orderAfterNecromante(
+          s.combatOrder.filter((id) => !replacedIds.includes(id)),
+          characterId, summon.id, [],
+        );
+        set({
+          characters,
+          npcs,
+          combatNpcIds: [...new Set([
+            ...s.combatNpcIds.filter((id) => !replacedIds.includes(id)),
+            summon.id,
+          ])],
+          combatParticipants: [
+            ...s.combatParticipants.filter((id) => !replacedIds.includes(id)),
+            summon.id,
+          ],
+          combatXpParticipants: s.combatXpParticipants.filter((id) => !replacedIds.includes(id)),
+          combatOrder,
+          combatTurnIndex: combatOrder.indexOf(characterId),
+          combatPositions,
+          combatMovement,
+          combatStatusEffects: s.combatStatusEffects.filter(
+            (effect) => !replacedIds.includes(effect.targetId),
+          ),
+          defenderId: s.defenderId && replacedIds.includes(s.defenderId) ? null : s.defenderId,
+          combatPassiveState: st,
+          combatLog: [{
+            id: uid("lg"), at: Date.now(), kind: "passive" as const,
+            text: isAleister
+              ? `${ch.name} gasta ${INVOCADOR_SUMMON_MP_COST} MP e invoca ALEISTER, AQUELE QUE INVOKA — dobro dos atributos básicos dele (${stackNote})${replaced.length ? `; ${replaced[0].creatureName} se desfez (substituído)` : ""}. Ele age logo depois do Invocador. Invocar gastou a ação do turno.`
+              : `${ch.name} gasta ${INVOCADOR_SUMMON_MP_COST} MP e invoca ${creatureName} (${creature!.detail}) — ${stackNote}${replaced.length ? `; ${replaced[0].creatureName} se desfez (substituído)` : ""}. A criatura age logo depois do Invocador. Invocar gastou a ação do turno.`,
+          }, ...s.combatLog].slice(0, 80),
+        });
+        get().nextTurn();
+        return true;
+      },
+
       // Cavaleiro Celeste — Descida Celestial (decisão do Jota,
       // 11/12/2026): a Descida NÃO conta como ação. 1x por turno,
       // enquanto aéreo, na vez dele: ataque físico com +30% de dano
@@ -3910,6 +4764,28 @@ export const usePlatis = create<AppState>()(
         });
       },
 
+      chooseXamaSpirit: (characterId, spirit) => {
+        const s = get();
+        const ch = s.characters[characterId];
+        // Só no combate normal, com o Xamã participando da batalha.
+        // A escolha vive no estado de combate (não na ficha): nasce
+        // vazia a cada startCombat e some no fim do combate
+        // (endCombat/vitória/derrota), então a próxima batalha pede
+        // escolha nova. Já escolhido nesta batalha = travado, sem
+        // troca no meio da luta (o corpo recusa a segunda escolha).
+        if (!ch || ch.classId !== "xama") return false;
+        if (!s.combatActive || s.combatMode !== "normal") return false;
+        if (!s.combatParticipants.includes(characterId)) return false;
+        const st = { ...s.combatPassiveState, entries: s.combatPassiveState.entries.map((e) => ({ ...e, meta: { ...e.meta } })) };
+        const r = classXamaChooseSpirit(st, ch, spirit);
+        if (!r.ok) return false;
+        set({
+          combatPassiveState: st,
+          combatLog: [{ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `${ch.name}: ${r.note}` }, ...s.combatLog].slice(0, 80),
+        });
+        return true;
+      },
+
       setGladiadorAdversary: (characterId, targetId) => {
         const s = get();
         const ch = s.characters[characterId];
@@ -3923,40 +4799,261 @@ export const usePlatis = create<AppState>()(
         });
       },
 
-      // Escondido mínimo de combate + Rastro de Sangue do Caçador
-      // (11/12/2026). Quem marca é o mestre (não há skill/estado que
-      // esconda ninguém ainda — isso é o sistema do Batedor, nº 21).
-      // Esconder/revelar NÃO vai para o log compartilhado: revelaria
-      // aos aliados o que o Rastro mostra só ao Caçador. O mestre vê
-      // o selo no token da arena; o Caçador vê o token com selo
-      // RASTRO quando o escondido está a ≤50% de HP.
+      // Escondido de combate + detecção (Caçador 11/12/2026, Batedor
+      // 12/12/2026). Quem marca é o mestre (ainda não há skill/estado
+      // de furtividade que esconda ninguém — fica para depois).
+      // Esconder NÃO vai para o log compartilhado: revelaria aos
+      // aliados o que o Rastro mostra só ao Caçador. A revelação do
+      // Batedor VAI para o log (é para os aliados verem). O mestre vê
+      // o selo ESCONDIDO no token; o Caçador vê com selo RASTRO a
+      // ≤50% de HP (só ele); revelado pelo Batedor aparece para todos
+      // os jogadores com selo REVELADO por 2 turnos.
       setCombatHidden: (targetId, hidden) => {
         const s = get();
         if (!s.combatActive) return;
         if (!s.characters[targetId] && !s.combatEnemies[targetId]) return;
         const st = { ...s.combatPassiveState, entries: s.combatPassiveState.entries.map((e) => ({ ...e, meta: { ...e.meta } })) };
         combatSetHidden(st, targetId, hidden);
-        const scanned = scanCacadorRastro(st, s.characters, s.combatEnemies, s.combatParticipants);
-        set({ combatPassiveState: scanned ?? st });
+        const scanned = scanHiddenDetection(st, s.characters, s.combatEnemies, s.combatParticipants, s.combatPositions);
+        set({
+          combatPassiveState: scanned?.passiveState ?? st,
+          ...(scanned && scanned.reveals.length
+            ? {
+                combatLog: [
+                  ...scanned.reveals.map((r) => ({
+                    id: uid("lg"),
+                    at: Date.now(),
+                    kind: "passive" as const,
+                    text: `👁️ Olhos do Predador: ${r.batedorName} detectou ${r.targetName} escondido — posição revelada aos aliados por 2 turnos (+20% de dano contra ele)`,
+                  })),
+                  ...s.combatLog,
+                ].slice(0, 80),
+              }
+            : {}),
+        });
+      },
+
+      refreshHiddenDetection: () => {
+        const s = get();
+        if (!s.combatActive) return;
+        const scanned = scanHiddenDetection(s.combatPassiveState, s.characters, s.combatEnemies, s.combatParticipants, s.combatPositions);
+        if (!scanned) return;
+        set({
+          combatPassiveState: scanned.passiveState,
+          ...(scanned.reveals.length
+            ? {
+                combatLog: [
+                  ...scanned.reveals.map((r) => ({
+                    id: uid("lg"),
+                    at: Date.now(),
+                    kind: "passive" as const,
+                    text: `👁️ Olhos do Predador: ${r.batedorName} detectou ${r.targetName} escondido — posição revelada aos aliados por 2 turnos (+20% de dano contra ele)`,
+                  })),
+                  ...get().combatLog,
+                ].slice(0, 80),
+              }
+            : {}),
+        });
       },
 
       refreshCacadorRastro: () => {
-        const s = get();
-        if (!s.combatActive) return;
-        const scanned = scanCacadorRastro(s.combatPassiveState, s.characters, s.combatEnemies, s.combatParticipants);
-        if (scanned) set({ combatPassiveState: scanned });
+        get().refreshHiddenDetection();
       },
 
-      setArtificeProject: (characterId, tier) => {
+      // Artífice — Mestre das Criações (padrão aprovado pelo Jota,
+      // 12/12/2026; custo/coexistência/ordem decididos na
+      // implementação e documentados em artifice.md): criar projeto
+      // é a AÇÃO DO TURNO do Artífice e custa 10 MP (inclusive a
+      // Engenhoca Viva, mesmo custo do Invocador). Cada projeto
+      // entra na arena como entidade própria (padrão do Servo/
+      // invocação: NPC temporário, atributos no `allocated`, sem
+      // skills/passiva própria, ataque básico e movimento pelo
+      // painel), na ordem logo depois do Artífice e dos projetos
+      // dele já colados ali — o próximo turno é o do projeto,
+      // controlado por quem controla o Artífice. Frações dos
+      // atributos atuais dele: Projeto 1 = 1/3 (básicos, HP e MP),
+      // Projeto 2 = 2/3, Projeto 3 = 100% básicos e 90% HP/MP;
+      // completando os 3, a Engenhoca Viva (tier 4) = 175% básicos
+      // e 100% HP/MP. Os bônus fixos antigos ao próprio Artífice
+      // saíram. Os projetos COEXISTEM (máx. 1 de cada tier; a
+      // Engenhoca SOMA como 4ª entidade, não substitui), a ordem
+      // 1→2→3→Engenhoca é obrigatória e "completado" não se perde
+      // ao destruir — projeto destruído some e pode ser refeito
+      // (nova ação + 10 MP). Quem clica é quem controla o Artífice
+      // — jogador ou mestre operando o painel — e NÃO é concessão
+      // do mestre: nasce da passiva do jogador e custa o MP dele.
+      // Falha (tier inválido, fora de ordem, já em campo, MP
+      // insuficiente) não gasta turno nem MP. Projeto destruído
+      // some (bloco de abate do rollCombat); fim do combate limpa
+      // os projetos.
+      createArtificeProject: (characterId, tier) => {
         const s = get();
-        const ch = s.characters[characterId];
-        if (!ch || ch.classId !== "artifice") return;
-        const st = { ...s.combatPassiveState, entries: s.combatPassiveState.entries.map((e) => ({ ...e, meta: { ...e.meta } })) };
-        classArtificeSetProject(st, ch, tier);
-        set({
-          combatPassiveState: st,
-          combatLog: [{ id: uid("lg"), at: Date.now(), kind: "system" as const, text: ch.name+": Projeto "+tier }, ...s.combatLog].slice(0, 80),
+        const ch = classTurnGuard(s, characterId, "artifice");
+        if (!ch) return false;
+        const fail = (text: string) => {
+          set({
+            combatLog: [{ id: uid("lg"), at: Date.now(), kind: "system" as const, text }, ...get().combatLog].slice(0, 80),
+          });
+          return false;
+        };
+        const project = classArtificeProject(tier);
+        if (!project) {
+          return fail(`${ch.name} não criou projeto: projeto desconhecido.`);
+        }
+        const can = classArtificeCanCreate(s.combatPassiveState, ch, tier);
+        if (!can.ok) {
+          return fail(`${ch.name} não criou o ${project.name}: ${can.reason}.`);
+        }
+        if (ch.current.mp < ARTIFICE_PROJECT_MP_COST) {
+          return fail(`${ch.name} precisa de ${ARTIFICE_PROJECT_MP_COST} MP para criar o ${project.name} (tem ${ch.current.mp}).`);
+        }
+        const ownerStats = finalStats(ch);
+        const projectStats = classArtificeProjectStats(ownerStats, tier)!;
+        const projectName = tier === 4 ? "Engenhoca Viva" : `Projeto ${tier} de ${ch.name}`;
+        const base = createCharacter({
+          name: projectName,
+          gender: ch.gender,
+          raceId: PROJECT_CLASS_ID,
+          classId: PROJECT_CLASS_ID,
+          affinityId: ch.affinityId,
         });
+        const entity: Character = {
+          ...base,
+          level: ch.level,
+          allocated: { ...projectStats },
+          current: { hp: projectStats.hp, mp: projectStats.mp, est: projectStats.est, san: projectStats.san },
+          skills: [],
+          personalPassive: {
+            name: "Mestre das Criações",
+            description: `${project.name} de ${ch.name} (${project.detail} dele). Age logo depois do Artífice, controlado por ele. Some ao ser destruído ou no fim do combate; destruído, pode ser refeito.`,
+            stacks: 0,
+          },
+        };
+        const st = clonePassiveState(s);
+        const myProjects = classArtificeProjects(st, characterId);
+        classArtificeRegisterProject(st, ch, entity.id, tier, projectName);
+        const marked = classArtificeMarkCompleted(st, ch, tier);
+        const characters = { ...s.characters };
+        characters[characterId] = {
+          ...ch,
+          current: { ...ch.current, mp: ch.current.mp - ARTIFICE_PROJECT_MP_COST },
+        };
+        characters[entity.id] = entity;
+        const combatOrder = orderAfterNecromante(
+          s.combatOrder, characterId, entity.id,
+          myProjects.map((pr) => pr.projectId),
+        );
+        set({
+          characters,
+          npcs: { ...s.npcs, [entity.id]: entity },
+          combatNpcIds: [...new Set([...s.combatNpcIds, entity.id])],
+          combatParticipants: [...s.combatParticipants, entity.id],
+          combatOrder,
+          combatTurnIndex: combatOrder.indexOf(characterId),
+          combatPositions: {
+            ...s.combatPositions,
+            [entity.id]: freeCellNear(s.combatPositions, characterId),
+          },
+          combatMovement: { ...s.combatMovement, [entity.id]: MOVE_PER_TURN },
+          combatPassiveState: st,
+          combatLog: [{
+            id: uid("lg"), at: Date.now(), kind: "passive" as const,
+            text: `${ch.name} gasta ${ARTIFICE_PROJECT_MP_COST} MP e cria o ${projectName} (${project.detail})${marked.note ? ` — ${marked.note}` : ""}. Ele age logo depois do Artífice. Criar gastou a ação do turno.`,
+          }, ...s.combatLog].slice(0, 80),
+        });
+        get().nextTurn();
+        return true;
+      },
+
+      // Duelista — Domínio do Duelo, Clone (padrão aprovado pelo
+      // Jota, 12/12/2026; custo/limites decididos na implementação e
+      // documentados em duelista.md): criar o Clone é a AÇÃO DO
+      // TURNO e custa 10 EST (a classe usa EST nas habilidades).
+      // Entidade padrão Servo/invocação/projeto: NPC temporário com
+      // 50% de todos os atributos atuais do Duelista (para baixo,
+      // HP mín. 1; ATK MGC 0, como o Original), sem skills/passiva
+      // própria (ataque básico + movimento pelo painel, sem o +25%
+      // do Domínio), na ordem logo depois dele — o próximo turno é
+      // o do Clone, controlado por quem controla o Duelista. Quem
+      // clica é quem controla o Duelista — jogador ou mestre
+      // operando o painel — e NÃO é concessão do mestre: nasce da
+      // passiva e custa o EST dele. Máx. 1 Clone em campo; dentro
+      // do Domínio ele entra no Domínio (lado do Duelista) e vale
+      // 1 Clone por ativação — criado antes de abrir, entra junto
+      // e conta como o daquela ativação; se cair dentro, não cria
+      // outro até o Domínio fechar (fora, Clone caído pode ser
+      // refeito). Se Original ou Clone cair, o sobrevivente vira o
+      // Original (bloco de abate do rollCombat). Falha (Clone já em
+      // campo, já usado nesta ativação, EST insuficiente) não gasta
+      // turno nem EST. Fim do combate limpa o Clone.
+      createDuelistaClone: (characterId) => {
+        const s = get();
+        const ch = classTurnGuard(s, characterId, "duelista");
+        if (!ch) return false;
+        const fail = (text: string) => {
+          set({
+            combatLog: [{ id: uid("lg"), at: Date.now(), kind: "system" as const, text }, ...get().combatLog].slice(0, 80),
+          });
+          return false;
+        };
+        const can = classDuelistaCanCreateClone(s.combatPassiveState, ch);
+        if (!can.ok) {
+          return fail(`${ch.name} não criou o Clone: ${can.reason}.`);
+        }
+        if (ch.current.est < DUELISTA_CLONE_EST_COST) {
+          return fail(`${ch.name} precisa de ${DUELISTA_CLONE_EST_COST} EST para criar o Clone (tem ${ch.current.est}).`);
+        }
+        const cloneStats = classDuelistaCloneStats(finalStats(ch));
+        const cloneName = `Clone de ${ch.name}`;
+        const base = createCharacter({
+          name: cloneName,
+          gender: ch.gender,
+          raceId: CLONE_CLASS_ID,
+          classId: CLONE_CLASS_ID,
+          affinityId: ch.affinityId,
+        });
+        const entity: Character = {
+          ...base,
+          level: ch.level,
+          allocated: { ...cloneStats },
+          current: { hp: cloneStats.hp, mp: cloneStats.mp, est: cloneStats.est, san: cloneStats.san },
+          skills: [],
+          personalPassive: {
+            name: "Domínio do Duelo",
+            description: `Clone de ${ch.name} com 50% dos atributos dele. Age logo depois do Duelista, controlado por ele. Se Original ou Clone cair, o sobrevivente vira o Original com atributos normais. Some ao cair ou no fim do combate.`,
+            stacks: 0,
+          },
+        };
+        const st = clonePassiveState(s);
+        classDuelistaRegisterClone(st, ch, entity.id);
+        const domain = classDuelistaDomain(st, characterId);
+        const characters = { ...s.characters };
+        characters[characterId] = {
+          ...ch,
+          current: { ...ch.current, est: ch.current.est - DUELISTA_CLONE_EST_COST },
+        };
+        characters[entity.id] = entity;
+        const combatOrder = orderAfterNecromante(s.combatOrder, characterId, entity.id, []);
+        set({
+          characters,
+          npcs: { ...s.npcs, [entity.id]: entity },
+          combatNpcIds: [...new Set([...s.combatNpcIds, entity.id])],
+          combatParticipants: [...s.combatParticipants, entity.id],
+          combatOrder,
+          combatTurnIndex: combatOrder.indexOf(characterId),
+          combatPositions: {
+            ...s.combatPositions,
+            [entity.id]: freeCellNear(s.combatPositions, characterId),
+          },
+          combatMovement: { ...s.combatMovement, [entity.id]: MOVE_PER_TURN },
+          combatPassiveState: st,
+          combatLog: [{
+            id: uid("lg"), at: Date.now(), kind: "passive" as const,
+            text: `${ch.name} gasta ${DUELISTA_CLONE_EST_COST} EST e cria o ${cloneName} (50% dos atributos)${domain ? " dentro do Domínio do Duelo" : ""}. Ele age logo depois do Duelista. Criar gastou a ação do turno.`,
+          }, ...s.combatLog].slice(0, 80),
+        });
+        get().nextTurn();
+        return true;
       },
 
       tryCronomanteRewind: (characterId, targetId) => {
@@ -4296,9 +5393,10 @@ export const usePlatis = create<AppState>()(
       },
 
       nextTurn: () => {
-        // Caçador — Rastro de Sangue: o HP mudou no turno que acabou
-        // (rollCombat chama nextTurn); re-varre antes de avançar.
-        get().refreshCacadorRastro();
+        // Detecção de escondidos (Rastro do Caçador + Olhos do
+        // Predador do Batedor): o HP/posições mudaram no turno que
+        // acabou (rollCombat chama nextTurn); re-varre antes de avançar.
+        get().refreshHiddenDetection();
         let initial = get();
         if (!initial.combatActive) return;
 
@@ -4988,9 +6086,19 @@ export const usePlatis = create<AppState>()(
             (character) =>
               turnOrder.includes(character.id) && character.current.hp > 0
           );
+          // Duelista — Domínio do Duelo: o alvo automático do
+          // inimigo respeita o isolamento — inimigo puxado só
+          // ataca o lado do Duelista (Original/Clone); inimigo de
+          // fora não ataca quem está dentro de um Domínio. Sem
+          // alvo alcançável, ele passa a vez (log abaixo).
           const targetId = isEnemyTurn
-            ? survivingCharacters[0]?.id ?? null
+            ? survivingCharacters.find((character) =>
+                classDuelistaCanInteract(
+                  currentState.combatPassiveState, nextId, character.id,
+                ))?.id ?? null
             : null;
+          const enemyNoTarget = isEnemyTurn && !targetId &&
+            classDuelistaDomains(currentState.combatPassiveState).length > 0;
 
           const logEntries = blockingEffect
             ? [{
@@ -5003,7 +6111,14 @@ export const usePlatis = create<AppState>()(
                   immobilize: "Imobilização",
                 } as Record<string, string>)[blockingEffect.id] ?? blockingEffect.id}.`,
               }, ...currentState.combatLog].slice(0, 80)
-            : currentState.combatLog;
+            : enemyNoTarget
+              ? [{
+                  id: uid("log"),
+                  at: Date.now(),
+                  kind: "system" as const,
+                  text: `${(nextCharacters[nextId] ?? nextEnemies[nextId]).name} não tem alvo alcançável — Domínio do Duelo isola os participantes. Passa a vez.`,
+                }, ...currentState.combatLog].slice(0, 80)
+              : currentState.combatLog;
 
           // Cronomante: o turno de nextId começou — desloca os retratos
           // (o atual vira "anterior") e guarda o retrato deste início de turno.
@@ -5048,7 +6163,9 @@ export const usePlatis = create<AppState>()(
 
           // Se o próximo combatente estiver incapacitado, avança sem chamar
           // rollCombat recursivamente. O efeito continua ativo até seu turno acabar.
-          if (blockingEffect) continue;
+          // Inimigo sem alvo alcançável pelo isolamento do Domínio
+          // também passa a vez do mesmo jeito.
+          if (blockingEffect || enemyNoTarget) continue;
 
           if (isEnemyTurn && targetId) {
             get().rollCombat("physical");
@@ -5064,9 +6181,13 @@ export const usePlatis = create<AppState>()(
         if (s.role !== "mestre") return;
         if (s.combatMode === "world-boss") return;
 
-        const characters = { ...s.characters };
-        const npcs = { ...s.npcs };
-        for (const id of s.combatNpcIds) {
+        // Necromante/Invocador/Artífice: temporários são varridos —
+        // somem no fim do combate (não voltam para a lista de NPCs
+        // como a Rita).
+        const swept = sweepTemporaries(s);
+        const characters = { ...swept.characters };
+        const npcs = { ...swept.npcs };
+        for (const id of swept.combatNpcIds) {
           const fighter = characters[id];
           const originalNpc = npcs[id];
           if (fighter && originalNpc && !originalNpc.npcSourceCharacterId) {
@@ -5103,6 +6224,15 @@ export const usePlatis = create<AppState>()(
         const s = get();
         if (!s.combatActive || s.combatMode !== "normal") return false;
         if (!s.combatParticipants.includes(targetId)) return false;
+        // Duelista — Domínio do Duelo: efeito com fonte de fora não
+        // entra no Domínio (nem o de dentro sai). Sem fonte
+        // (aplicação manual do mestre) continua valendo — o mestre
+        // é o árbitro da mesa. Efeito já aplicado antes da abertura
+        // continua tickando normalmente.
+        if (options.sourceId &&
+            !classDuelistaCanInteract(s.combatPassiveState, options.sourceId, targetId)) {
+          return false;
+        }
         const target = s.characters[targetId] ?? s.combatEnemies[targetId];
         const definition = STATUS_EFFECTS[effectId];
         if (!target || target.current.hp <= 0 || !definition) return false;
@@ -5474,6 +6604,30 @@ export const usePlatis = create<AppState>()(
           return;
         }
 
+        // Duelista — Domínio do Duelo: isolamento. Quem está num
+        // Domínio (Duelista, Clone ou puxado) só interage com quem
+        // está no MESMO Domínio; quem está fora não atinge quem
+        // está dentro (e vice-versa). Vale ataque básico e skill
+        // (o alvo da rolagem é o defensor selecionado; skill em si
+        // mesmo continua valendo, com o próprio selecionado).
+        // Personagem não gasta o turno — escolhe um alvo válido.
+        // Inimigo automático sem alvo válido passa a vez (a escolha
+        // de alvo do nextTurn já respeita o Domínio; isto é a rede
+        // de segurança para alvo selecionado na mão).
+        if (!classDuelistaCanInteract(s.combatPassiveState, atk.id, def.id)) {
+          set({
+            combatLog: [{
+              id: uid("lg"),
+              at: Date.now(),
+              kind: "system" as const,
+              text: `${atk.name} não alcança ${def.name}: Domínio do Duelo — combate separado, só os participantes interagem entre si.`,
+            }, ...get().combatLog].slice(0, 80),
+            pendingCounter: null,
+          });
+          if (get().combatEnemies[atk.id]) get().nextTurn();
+          return;
+        }
+
         const blockingEffect = get().combatStatusEffects.find(
           (effect) =>
             effect.targetId === atk.id &&
@@ -5505,10 +6659,15 @@ export const usePlatis = create<AppState>()(
           : [];
         if (skill && skill.status !== "approved") return;
         if (skill && "raceId" in atk) {
+          // Duelista: habilidades utilizam EST (custo de MP vira
+          // EST), exceto ataque combinado mágico ("ataque-magico"
+          // mantém MP). Sem ATK MGC (finalStats zera), o dano mágico
+          // dele é mínimo — a classe é física/de EST.
+          const skillCost = classDuelistaSkillCost(atk.classId, skill.type, skill.cost);
           const cur = { ...atk.current };
-          cur.hp -= skill.cost.hp;
-          cur.mp -= skill.cost.mp;
-          cur.est -= skill.cost.est;
+          cur.hp -= skillCost.hp;
+          cur.mp -= skillCost.mp;
+          cur.est -= skillCost.est;
           if (cur.hp < 0 || cur.mp < 0 || cur.est < 0) return;
           get().patchCharacter(atk.id, { current: cur });
         }
@@ -5521,7 +6680,11 @@ export const usePlatis = create<AppState>()(
         // para o +20% de dano e a resistência dos aliados).
         const harmonyBardoId = s.combatParticipants.find((pid) => {
           const c = s.characters[pid];
-          return Boolean(c && c.classId === "bardo" && c.current.hp > 0);
+          // Domínio do Duelo: Harmonia de fora não entra no Domínio
+          // (nem a de dentro sai) — o Bardo precisa poder interagir
+          // com o atacante.
+          return Boolean(c && c.classId === "bardo" && c.current.hp > 0 &&
+            classDuelistaCanInteract(s.combatPassiveState, pid, atk.id));
         }) ?? null;
         // Assassino — Ponto Fraco (11/12/2026): posições atuais dos dois
         // lados (a checagem de "pelas costas" lê a direção gravada do
@@ -5594,7 +6757,10 @@ export const usePlatis = create<AppState>()(
             // Rita — Ascensão Cronal: cada pilha vale 1 MP do custo da
             // skill. O desconto é calculado antes e só consumido se a
             // skill puder ser paga (o kit sozinho não devolve MP).
-            let mpCost = kSkill.cost.mp;
+            // Duelista com kit: mesma conversão MP→EST das skills
+            // comuns (exceto ataque combinado mágico).
+            const kitCost = classDuelistaSkillCost(atk.classId, kSkill.type, kSkill.cost);
+            let mpCost = kitCost.mp;
             let ascensaoDiscount = 0;
             if (kit.matchName === RITA_NAME) {
               ascensaoDiscount = Math.min(
@@ -5605,9 +6771,9 @@ export const usePlatis = create<AppState>()(
             }
             // custos do kit
             const cur = { ...atk.current };
-            cur.hp -= kSkill.cost.hp;
+            cur.hp -= kitCost.hp;
             cur.mp -= mpCost;
-            cur.est -= kSkill.cost.est;
+            cur.est -= kitCost.est;
             if (cur.hp < 0 || cur.mp < 0 || cur.est < 0) {
               set({ combatLog: [{ id: uid("lg"), at: Date.now(), kind: "system" as const, text: "Recursos insuficientes para "+kSkill.name }, ...get().combatLog].slice(0,80) });
               return;
@@ -5616,8 +6782,12 @@ export const usePlatis = create<AppState>()(
               ritaAscensaoDiscount(get().combatPassiveState, atk.id, kSkill.cost.mp);
             }
             get().patchCharacter(atk.id, { current: cur });
-            const allyIds = get().combatParticipants.filter((id) => Boolean(get().characters[id]));
-            const enemyIds = get().combatParticipants.filter((id) => Boolean(get().combatEnemies[id]));
+            // Domínio do Duelo: kit em área só enxerga quem pode
+            // interagir com o atacante (dentro/fora do Domínio).
+            const allyIds = get().combatParticipants.filter((id) => Boolean(get().characters[id]) &&
+              classDuelistaCanInteract(get().combatPassiveState, atk.id, id));
+            const enemyIds = get().combatParticipants.filter((id) => Boolean(get().combatEnemies[id]) &&
+              classDuelistaCanInteract(get().combatPassiveState, atk.id, id));
             const logs: string[] = [];
             if (ascensaoDiscount > 0) {
               logs.push(`${atk.name}: Ascensão Cronal absorveu ${ascensaoDiscount} MP do custo de ${kSkill.name}`);
@@ -5693,7 +6863,9 @@ export const usePlatis = create<AppState>()(
               // pelo caminho normal (res.damage); os demais inimigos, direto.
               res.damage = Math.max(res.damage, mpLeft);
               const otherEnemies = get().combatParticipants.filter(
-                (pid) => pid !== def.id && Boolean(get().combatEnemies[pid]) && (get().combatEnemies[pid]?.current.hp ?? 0) > 0,
+                (pid) => pid !== def.id && Boolean(get().combatEnemies[pid]) && (get().combatEnemies[pid]?.current.hp ?? 0) > 0 &&
+                  // Domínio do Duelo: Descontrole de fora não entra.
+                  classDuelistaCanInteract(get().combatPassiveState, atk.id, pid),
               );
               for (const pid of otherEnemies) {
                 const en = get().combatEnemies[pid];
@@ -5791,6 +6963,18 @@ export const usePlatis = create<AppState>()(
           // da Morte (consumido no cálculo de dano, em combat.ts).
           if (atk.classId === "runomante") {
             const r = classRunomanteOnSkill(st, atk, skill.affinity);
+            if (r.note) set({combatPassiveState:st,combatLog:[{id:uid("lg"),at:Date.now(),kind:"passive" as const,text:r.note},...get().combatLog].slice(0,80)});
+            if (r.mult!==1) res.damage=Math.round(res.damage*r.mult);
+          }
+          // Xamã — Fúria Elemental: espírito Elemental (escolhido no
+          // início desta batalha) dá +20% de dano mágico em habilidade
+          // de afinidade (ataque-magico com afinidade não-física; ver
+          // classXamaElementalOnSkill). Mesmo padrão do
+          // Runomante/Elementalista: mult sobre o res.damage. Vale PvP
+          // e PvE (este bloco roda para os dois defensores). Sem
+          // escolha feita na batalha, nenhum bônus.
+          if (atk.classId === "xama") {
+            const r = classXamaElementalOnSkill(st, atk, skill.affinity, skill.type);
             if (r.note) set({combatPassiveState:st,combatLog:[{id:uid("lg"),at:Date.now(),kind:"passive" as const,text:r.note},...get().combatLog].slice(0,80)});
             if (r.mult!==1) res.damage=Math.round(res.damage*r.mult);
           }
@@ -6025,7 +7209,10 @@ export const usePlatis = create<AppState>()(
             const positions = get().combatPositions;
             const defPos = positions[def.id] ?? null;
             const tankCandidates = Object.values(get().characters)
-              .filter((c) => c.classId === "tank")
+              // Domínio do Duelo: Tank de fora não assume dano de
+              // quem está dentro (nem o de dentro assume o de fora).
+              .filter((c) => c.classId === "tank" &&
+                classDuelistaCanInteract(get().combatPassiveState, c.id, def.id))
               .map((c) => {
                 const p = positions[c.id];
                 return {
@@ -6170,7 +7357,9 @@ export const usePlatis = create<AppState>()(
               for (const pid of get().combatParticipants) {
                 const pc = get().characters[pid];
                 if (!pc || pc.current.hp<=0) continue;
-                if (pc.classId==="paladino") {
+                // Domínio do Duelo: Juramento de fora não assume
+                // dano de quem está dentro (nem vice-versa).
+                if (pc.classId==="paladino" && classDuelistaCanInteract(st, pid, def.id)) {
                   const sh = classPaladinoShareDamage(st, pid, def.id, dealt);
                   if (sh.share>0) {
                     const p2 = applyDamage(pc, sh.share, { paradoxo: ritaParadoxoOpts(get()) });
@@ -6501,6 +7690,53 @@ export const usePlatis = create<AppState>()(
           }
         }
 
+        // Ilusionista — Inversão Sensorial + Mundo Invertido: o acerto
+        // aplica/renova a inversão no defensor (2 turnos; movimento
+        // espelhado no moveCombatParticipant). Só 1 alvo por
+        // Ilusionista: se ele tinha outro alvo invertido, a inversão
+        // dele sai (só se a fonte ainda for este Ilusionista — outro
+        // Ilusionista pode ter assumido aquele alvo). Com o Mundo
+        // Invertido (4º inimigo diferente em diante), a instância
+        // entra com power 1 e a troca de atributos vale na conta de
+        // combate (applyCombatStatusStats) enquanto a inversão durar;
+        // expiração/limpeza do efeito encerra a troca junto. Fora do
+        // bloco de dano, mesmo padrão da Corrosão acima (vale em acerto
+        // com dano 0 e nos dois ramos PvP/PvE). Se a aplicação for
+        // bloqueada (imunidade de limpeza, reação de raça), o acerto
+        // ainda contou para os 4 inimigos e o alvo anterior mantém a
+        // inversão até expirar.
+        if (res.hit && res.applyInversao && "raceId" in atk && atk.classId === "ilusionista") {
+          const appliedInv = get().applyCombatStatusEffect("inversao", def.id, {
+            duration: 2,
+            sourceId: atk.id,
+            power: res.mundoInvertido ? 1 : 0,
+          });
+          if (appliedInv) {
+            const replacedId = res.replacedInversaoTargetId;
+            if (replacedId && replacedId !== def.id) {
+              const replacedEffect = get().combatStatusEffects.find(
+                (e) => e.id === "inversao" && e.targetId === replacedId,
+              );
+              if (replacedEffect && replacedEffect.sourceId === atk.id) {
+                get().removeCombatStatusEffect("inversao", replacedId);
+                const replacedName =
+                  get().characters[replacedId]?.name ??
+                  get().combatEnemies[replacedId]?.name ??
+                  replacedId;
+                res.log.push({ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `${replacedName} não está mais invertido (a Inversão Sensorial passou para ${def.name})` });
+              }
+            }
+            res.log.push({
+              id: uid("lg"),
+              at: Date.now(),
+              kind: "passive" as const,
+              text: res.mundoInvertido
+                ? `${def.name} está Invertido — movimento espelhado e atributos trocados (ATK↔DEF, ATK MGC↔RES, AGI↔INT) por 2 turnos (Mundo Invertido)`
+                : `${def.name} está Invertido — movimento espelhado por 2 turnos`,
+            });
+          }
+        }
+
         // Cavaleiro — Investida Montada: empurrão + colisão (decisão do
         // Jota, 11/12/2026). Ao acertar com a Investida armada, o alvo é
         // empurrado 1 casa PARA LONGE do Cavaleiro. OBSTÁCULO NÃO conta
@@ -6753,6 +7989,15 @@ export const usePlatis = create<AppState>()(
           }
         }
 
+        // Duelista — Domínio do Duelo: a resolução do Domínio
+        // (promoção do Clone, vitória, derrota, abertura) pode
+        // impedir o encerramento automático do combate — ex.: no
+        // PvP sem inimigos, a primeira queda encerraria tudo, mas
+        // com Clone/Domínio a luta continua. Ver bloco de abate e
+        // resolução logo abaixo.
+        let duelistaSuppressFinish = false;
+        let duelistaRemovalId: string | null = null;
+
         const defeatedCharacter = get().characters[def.id];
         const defeatedEnemy = get().combatEnemies[def.id];
 
@@ -6767,7 +8012,172 @@ export const usePlatis = create<AppState>()(
           {
             const killer = get().characters[atk.id];
             const st = get().combatPassiveState;
-            if (killer?.classId === "ceifador") {
+            // Necromante — Servos da Morte (12/12/2026): cadáver de
+            // inimigo/personagem caído fica registrado como revivível
+            // (Servo com 3 Almas ou aliado com 15); Servo derrotado de
+            // novo NÃO vira cadáver nem rende Alma ao Ceifador/
+            // Necromante (ele já é um morto-vivo) — ele se desfaz,
+            // sai do registro e libera a vaga dos 3 Servos.
+            // Invocador (12/12/2026): invocação derrotada segue o
+            // mesmo padrão — some, libera a vaga (1 ativa) e não
+            // vira cadáver nem rende Alma; stacks e "anterior" do
+            // Vínculo ficam como estão.
+            // Artífice (12/12/2026): projeto destruído idem — some,
+            // libera o tier para refazer e não vira cadáver nem
+            // rende Alma; o progresso "completado" fica.
+            // Duelista — Domínio do Duelo (12/12/2026): Clone caído
+            // some como temporário (sem cadáver/Alma) e o Original
+            // continua — dentro do Domínio, o duelo segue só com
+            // ele (1 Clone por ativação: não cria outro até fechar).
+            // Original caído com Clone vivo: o Clone vira o
+            // Original — o personagem do Duelista continua em
+            // combate com atributos normais (os dele), vitais
+            // proporcionais aos do Clone sobrevivente (fração de
+            // HP/MP/EST/SAN dele sobre os máximos normais, HP mín.
+            // 1) e na casa do Clone; a entidade Clone some. Vale
+            // dentro e fora do Domínio. Original caído sem Clone
+            // (ou Clone caído com Original já caído) com Domínio
+            // aberto = derrota no Domínio: EST zerado, fora de
+            // combate e vulnerável, stacks resetados, capacidade
+            // não aumenta. Promoção/derrota só neste bloco de abate
+            // do rollCombat — morte por contra-ataque, DoT de início
+            // de turno, espelho ou dano de kit em área não promove
+            // (mesmo limite dos temporários).
+            const defeatedIsClone =
+              defeatedCharacter?.classId === CLONE_CLASS_ID ||
+              classDuelistaIsClone(st, defeatedId);
+            let duelistaPromoted = false;
+            if (defeatedIsClone) {
+              const cloneOwnerId = classDuelistaCloneOwner(st, defeatedId);
+              const owner = cloneOwnerId ? get().characters[cloneOwnerId] : null;
+              if (owner && owner.current.hp > 0) {
+                duelistaSuppressFinish = true;
+              } else if (cloneOwnerId && owner && classDuelistaDomain(st, cloneOwnerId)) {
+                classDuelistaCloseDomain(st, owner, "defeat");
+                get().patchCharacter(cloneOwnerId, {
+                  current: { ...owner.current, est: 0 },
+                });
+                set({
+                  combatPassiveState: st,
+                  combatLog: [{ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `${owner.name} perdeu o Domínio do Duelo — EST zerado, fora de combate e vulnerável. Stacks resetados.` }, ...get().combatLog].slice(0, 80),
+                });
+              }
+            } else if (defeatedCharacter?.classId === "duelista") {
+              const cloneId = classDuelistaClone(st, defeatedId);
+              const clone = cloneId ? get().characters[cloneId] : null;
+              if (cloneId && clone && clone.current.hp > 0) {
+                const ownerStats = finalStats(defeatedCharacter);
+                const cloneStats = finalStats(clone);
+                const proportional = (cur: number, cloneMax: number, ownerMax: number) =>
+                  Math.min(ownerMax, Math.round((cloneMax > 0 ? cur / cloneMax : 0) * ownerMax));
+                classDuelistaRemoveClone(st, cloneId);
+                const characters = { ...get().characters };
+                const npcs = { ...get().npcs };
+                delete characters[cloneId];
+                delete npcs[cloneId];
+                const combatMovement = { ...get().combatMovement };
+                delete combatMovement[cloneId];
+                const clonePos = get().combatPositions[cloneId];
+                set({
+                  characters,
+                  npcs,
+                  combatNpcIds: get().combatNpcIds.filter((id) => id !== cloneId),
+                  combatXpParticipants: get().combatXpParticipants.filter((id) => id !== cloneId),
+                  combatMovement,
+                  combatPassiveState: st,
+                  combatLog: [{ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `${defeatedCharacter.name} caiu, mas o Clone se torna o Original — atributos normais, vitais proporcionais aos do Clone sobrevivente. O duelo continua.` }, ...get().combatLog].slice(0, 80),
+                });
+                get().patchCharacter(defeatedId, {
+                  current: {
+                    hp: Math.max(1, proportional(clone.current.hp, cloneStats.hp, ownerStats.hp)),
+                    mp: proportional(clone.current.mp, cloneStats.mp, ownerStats.mp),
+                    est: proportional(clone.current.est, cloneStats.est, ownerStats.est),
+                    san: proportional(clone.current.san, cloneStats.san, ownerStats.san),
+                  },
+                });
+                if (clonePos) {
+                  set({
+                    combatPositions: { ...get().combatPositions, [defeatedId]: clonePos },
+                  });
+                }
+                duelistaPromoted = true;
+                duelistaSuppressFinish = true;
+                duelistaRemovalId = cloneId;
+              } else if (classDuelistaDomain(st, defeatedId)) {
+                classDuelistaCloseDomain(st, defeatedCharacter, "defeat");
+                get().patchCharacter(defeatedId, {
+                  current: { ...get().characters[defeatedId].current, est: 0 },
+                });
+                set({
+                  combatPassiveState: st,
+                  combatLog: [{ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `${defeatedCharacter.name} perdeu o Domínio do Duelo — EST zerado, fora de combate e vulnerável. Stacks resetados.` }, ...get().combatLog].slice(0, 80),
+                });
+                // PvP com outros combatentes fora do Domínio: a luta
+                // de fora continua (sem inimigos, a queda encerraria).
+                const livingOutside = get().combatParticipants.filter((pid) => {
+                  if (pid === defeatedId) return false;
+                  const c = get().characters[pid];
+                  return Boolean(c && c.current.hp > 0 &&
+                    !classDuelistaDomainOf(st, pid));
+                });
+                if (Object.keys(get().combatEnemies).length === 0 && livingOutside.length >= 2) {
+                  duelistaSuppressFinish = true;
+                }
+              }
+            }
+            const defeatedIsServo =
+              defeatedCharacter?.classId === SERVO_CLASS_ID ||
+              classNecromanteIsServo(st, defeatedId);
+            const defeatedIsSummon =
+              defeatedCharacter?.classId === SUMMON_CLASS_ID ||
+              classInvocadorIsSummon(st, defeatedId);
+            const defeatedIsProject =
+              defeatedCharacter?.classId === PROJECT_CLASS_ID ||
+              classArtificeIsProject(st, defeatedId);
+            const defeatedIsTemporary =
+              defeatedIsServo || defeatedIsSummon || defeatedIsProject || defeatedIsClone;
+            if (defeatedIsTemporary) {
+              const removed = defeatedIsServo
+                ? classNecromanteRemoveServo(st, defeatedId)
+                : defeatedIsProject
+                  ? classArtificeRemoveProject(st, defeatedId)
+                  : defeatedIsClone
+                    ? classDuelistaRemoveClone(st, defeatedId)
+                    : classInvocadorRemoveSummon(st, defeatedId);
+              const ownerName = removed.ownerId
+                ? get().characters[removed.ownerId]?.name
+                : null;
+              const characters = { ...get().characters };
+              const npcs = { ...get().npcs };
+              delete characters[defeatedId];
+              delete npcs[defeatedId];
+              const combatMovement = { ...get().combatMovement };
+              delete combatMovement[defeatedId];
+              set({
+                characters,
+                npcs,
+                combatNpcIds: get().combatNpcIds.filter((id) => id !== defeatedId),
+                combatXpParticipants: get().combatXpParticipants.filter((id) => id !== defeatedId),
+                combatMovement,
+                combatPassiveState: st,
+                combatLog: [{ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: defeatedIsServo
+                  ? `${def.name} se desfez${ownerName ? ` (Servo de ${ownerName})` : ""} — vaga de Servo liberada.`
+                  : defeatedIsProject
+                    ? `${def.name} foi destruído${ownerName ? ` (projeto de ${ownerName})` : ""} — pode ser refeito (ação do turno + ${ARTIFICE_PROJECT_MP_COST} MP).`
+                    : defeatedIsClone
+                      ? `${def.name} caiu${ownerName ? ` — o Original ${ownerName} continua` : ""}.`
+                      : `${def.name} se desfez${ownerName ? ` (invocação de ${ownerName})` : ""} — vaga de invocação liberada.` }, ...get().combatLog].slice(0, 80),
+              });
+            } else if (!duelistaPromoted) {
+              classNecromanteRegisterCorpse(
+                st,
+                defeatedId,
+                def.name,
+                defeatedEnemy ? "enemy" : "character",
+              );
+              set({ combatPassiveState: st });
+            }
+            if (!defeatedIsTemporary && !duelistaPromoted && killer?.classId === "ceifador") {
               const r = classCeifadorOnKill(res.damage||0, st, killer);
               if (r.healPool) {
                 for (const pid of get().combatParticipants) {
@@ -6780,7 +8190,7 @@ export const usePlatis = create<AppState>()(
                 set({combatPassiveState:st,combatLog:[{id:uid("lg"),at:Date.now(),kind:"passive" as const,text:killer.name+": "+r.note},...get().combatLog].slice(0,80)});
               }
             }
-            if (killer?.classId === "necromante") {
+            if (!defeatedIsTemporary && !duelistaPromoted && killer?.classId === "necromante") {
               const r = classNecromanteOnKill(st, killer);
               if (r.note) set({combatPassiveState:st,combatLog:[{id:uid("lg"),at:Date.now(),kind:"passive" as const,text:killer.name+": "+r.note},...get().combatLog].slice(0,80)});
             }
@@ -6802,7 +8212,7 @@ export const usePlatis = create<AppState>()(
             const enemiesInCombat = get().combatParticipants.some(
               (pid) => Boolean(get().combatEnemies[pid]),
             );
-            if (defeatedCharacter && (killerIsEnemy || !enemiesInCombat)) {
+            if (defeatedCharacter && !defeatedIsClone && !duelistaPromoted && (killerIsEnemy || !enemiesInCombat)) {
               for (const pid of get().combatParticipants) {
                 const ronin = get().characters[pid];
                 if (!ronin || ronin.classId !== "ronin" || ronin.current.hp <= 0) continue;
@@ -6820,14 +8230,15 @@ export const usePlatis = create<AppState>()(
               set({combatPassiveState:st,combatLog:[{id:uid("lg"),at:Date.now(),kind:"passive" as const,text:(ronin?.name ?? "Ronin")+": Vingança dos 47 cumprida — "+def.name+" foi derrotado"},...get().combatLog].slice(0,80)});
             }
           }
+          const removalId = duelistaRemovalId ?? defeatedId;
           const nextParticipants = get().combatParticipants.filter(
-            (id) => id !== defeatedId,
+            (id) => id !== removalId,
           );
           const nextOrder = get().combatOrder.filter(
-            (id) => id !== defeatedId,
+            (id) => id !== removalId,
           );
           const nextPositions = { ...get().combatPositions };
-          delete nextPositions[defeatedId];
+          delete nextPositions[removalId];
 
           set({
             combatParticipants: nextParticipants,
@@ -6835,6 +8246,94 @@ export const usePlatis = create<AppState>()(
             combatPositions: nextPositions,
             defenderId: null,
           });
+        }
+
+        // Duelista — Domínio do Duelo: resolução no fim da rolagem.
+        // Vitória: todos os puxados caíram (HP 0 ou fora dos
+        // participantes) com o lado do Duelista vivo — fecha o
+        // Domínio, reseta os stacks e a próxima ativação pode levar
+        // +1 atingido (até 3). O Clone sobrevivente continua em
+        // campo fora do Domínio. Abertura: aos 3 stacks o corpo
+        // deixou a abertura pendente; aqui, já sabendo quem caiu no
+        // golpe, puxa os atingidos ainda em combate (o do golpe
+        // primeiro, depois os mais recentes), até a capacidade —
+        // Clone alheio não é puxado sozinho (entra com o Original
+        // dele) e quem já está num Domínio não é puxado para outro.
+        // Sem atingido em condições, o Domínio não abre e os stacks
+        // zeram. Formato no log: puxados x lado do Duelista
+        // (2x1 = 2 puxados contra ele sozinho; 2x2 = 2 puxados
+        // contra ele + Clone; 3x1 = 3 puxados contra ele sozinho).
+        {
+          const st = get().combatPassiveState;
+          const aliveParticipant = (id: string) => {
+            if (!get().combatParticipants.includes(id)) return false;
+            const c = get().characters[id];
+            const en = get().combatEnemies[id];
+            return Boolean((c && c.current.hp > 0) || (en && en.current.hp > 0));
+          };
+          for (const domain of classDuelistaDomains(st)) {
+            const owner = get().characters[domain.ownerId];
+            if (!owner) continue;
+            const sideAlive = aliveParticipant(domain.ownerId) ||
+              Boolean(domain.cloneId && aliveParticipant(domain.cloneId));
+            const pulledAlive = domain.pulledIds.filter(aliveParticipant);
+            if (sideAlive && pulledAlive.length === 0) {
+              const closed = classDuelistaCloseDomain(st, owner, "victory");
+              set({
+                combatPassiveState: st,
+                combatLog: [{ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `${owner.name} venceu o Domínio do Duelo — stacks resetados; a próxima ativação pode levar até ${closed.capacity} atingido(s).` }, ...get().combatLog].slice(0, 80),
+              });
+              // PvP com combatentes fora do Domínio: a luta de fora
+              // continua (sem inimigos, a queda encerraria tudo).
+              const livingOutside = get().combatParticipants.filter((pid) => {
+                const c = get().characters[pid];
+                return Boolean(c && c.current.hp > 0 && pid !== domain.ownerId &&
+                  pid !== domain.cloneId && !classDuelistaDomainOf(st, pid));
+              });
+              if (Object.keys(get().combatEnemies).length === 0 && livingOutside.length >= 1) {
+                duelistaSuppressFinish = true;
+              }
+            }
+          }
+          const atkChar = get().characters[atk.id];
+          if (atkChar?.classId === "duelista" && atkChar.current.hp > 0) {
+            const candidates = classDuelistaPendingDomain(st, atk.id);
+            if (candidates) {
+              const capacity = classDuelistaCapacity(st, atk.id);
+              const pulled = candidates
+                .filter((id) => id !== atk.id && aliveParticipant(id) &&
+                  get().characters[id]?.classId !== CLONE_CLASS_ID &&
+                  !classDuelistaIsClone(st, id) &&
+                  !classDuelistaDomainOf(st, id))
+                .slice(0, capacity);
+              if (pulled.length > 0) {
+                const domain = classDuelistaOpenDomain(st, atkChar, pulled);
+                const pulledNames = pulled
+                  .map((id) => (get().characters[id] ?? get().combatEnemies[id])?.name ?? id)
+                  .join(", ");
+                const sideCount = 1 + (domain?.cloneId ? 1 : 0);
+                set({
+                  combatPassiveState: st,
+                  combatLog: [{ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `${atkChar.name} abre o Domínio do Duelo (${pulled.length}x${sideCount}) e puxa ${pulledNames} para o combate separado — só os participantes interagem entre si; +25% contra os puxados.` }, ...get().combatLog].slice(0, 80),
+                });
+                const livingOutside = get().combatParticipants.filter((pid) => {
+                  const c = get().characters[pid];
+                  const en = get().combatEnemies[pid];
+                  return Boolean(((c && c.current.hp > 0) || (en && en.current.hp > 0)) &&
+                    !classDuelistaDomainOf(st, pid));
+                });
+                if (Object.keys(get().combatEnemies).length === 0 && livingOutside.length >= 1) {
+                  duelistaSuppressFinish = true;
+                }
+              } else {
+                classDuelistaResetStacks(st, atkChar);
+                set({
+                  combatPassiveState: st,
+                  combatLog: [{ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `${atkChar.name}: o Domínio do Duelo não abriu — nenhum atingido em condições de ser puxado. Stacks resetados.` }, ...get().combatLog].slice(0, 80),
+                });
+              }
+            }
+          }
         }
 
         const remainingPlayers = get().combatParticipants.filter(
@@ -6851,13 +8350,20 @@ export const usePlatis = create<AppState>()(
 
         const combatFinished =
           Boolean(defeatedId) &&
+          !duelistaSuppressFinish &&
           (
             remainingPlayers.length === 0 ||
             remainingEnemies.length === 0
           );
 
         if (combatFinished) {
+          // Necromante/Invocador/Artífice: fim do combate limpa
+          // os temporários (Servos, invocações e projetos).
+          const swept = sweepTemporaries(get());
           set({
+            characters: swept.characters,
+            npcs: swept.npcs,
+            combatNpcIds: swept.combatNpcIds,
             combatActive: false,
             combatParticipants: [],
             combatOrder: [],
@@ -6906,6 +8412,35 @@ export const usePlatis = create<AppState>()(
           tab: "combate",
         });
 
+        // Oráculo — Presságio (12/12/2026): a ação do atacante
+        // resolve previsões pendentes sobre ele — skill (skillId de
+        // skill aprovada ou de kit) conta "skill", o resto conta
+        // "ataque" (inclusive o ataque automático do inimigo no PvE,
+        // a Descida Celestial e o ataque adiado do Monge, que passam
+        // por aqui). Fica no FIM da rolagem: a esquiva dos 3 stacks
+        // já zerou os stacks no resolver, então um acerto de previsão
+        // neste mesmo ataque entra como stack novo. Ação bloqueada
+        // (stun/freeze/immobilize) e skill sem recurso retornam antes
+        // e não resolvem; contra-ataque não passa por aqui.
+        {
+          const cur = get();
+          if (cur.combatActive) {
+            const resolved = resolveOraculoPredictions(
+              cur.combatPassiveState, cur.characters, cur.combatEnemies, atk.id,
+              skill || (skillId && String(skillId).startsWith("kit:")) ? "skill" : "ataque",
+            );
+            if (resolved) {
+              set({
+                combatPassiveState: resolved.passiveState,
+                combatLog: [
+                  ...resolved.logTexts.map((text) => ({ id: uid("lg"), at: Date.now(), kind: "passive" as const, text })),
+                  ...get().combatLog,
+                ].slice(0, 80),
+              });
+            }
+          }
+        }
+
         if (s.combatEnemies[atk.id] && !res.counterAvailable) {
           get().nextTurn();
         }
@@ -6917,6 +8452,18 @@ export const usePlatis = create<AppState>()(
         if (!s.combatActive) return;
         if (!s.combatParticipants.includes(characterId)) return;
         if (!s.characters[characterId]) return;
+        // Duelista — Domínio do Duelo: ninguém foge de dentro do
+        // Domínio (nem o Duelista, nem o puxado) — o duelo só fecha
+        // com vitória ou derrota.
+        if (classDuelistaDomainOf(s.combatPassiveState, characterId)) {
+          set({
+            combatLog: [{
+              id: uid("lg"), at: Date.now(), kind: "system" as const,
+              text: `${s.characters[characterId].name} não pode fugir: está no Domínio do Duelo (combate separado).`,
+            }, ...s.combatLog].slice(0, 80),
+          });
+          return;
+        }
 
         const enemyId =
           s.defenderId && s.combatEnemies[s.defenderId]

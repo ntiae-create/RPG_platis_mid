@@ -8,7 +8,7 @@ import { BOSSES, WORLD_BOSS_DETAILS } from "@/data/world";
 import type { Character, CombatEnemy } from "@/data/types";
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { PassiveIndicators } from "./passive-indicators";
-import { listPassiveVisuals, combatIsHidden, classCacadorRastroReveals, COMPANION_RANKS } from "@/lib/passives";
+import { listPassiveVisuals, combatIsHidden, combatIsRevealed, classCacadorRastroReveals, classBatedorDetects, COMPANION_RANKS, ARMADILHA_TIPOS, classArmadilheiroTraps, classArmadilheiroPendings, classNecromanteAlmas, classNecromanteServos, classNecromanteCorpses, INVOCADOR_CREATURES, INVOCADOR_SUMMON_MP_COST, INVOCADOR_MAX_STACKS, INVOCADOR_ALEISTER_LEVEL, INVOCADOR_ALEISTER_ID, classInvocadorCreature, classInvocadorStacks, classInvocadorLast, classInvocadorSummons, ARTIFICE_PROJECTS, ARTIFICE_PROJECT_MP_COST, ARTIFICE_ENGENHOCA_TIER, classArtificeCompleted, classArtificeProjects, classArtificeCanCreate, DUELISTA_CLONE_EST_COST, classDuelistaDomain, classDuelistaCanInteract, classDuelistaStacks, classDuelistaCapacity, classDuelistaClone, classDuelistaCanCreateClone, XAMA_SPIRITS, classXamaSpirit } from "@/lib/passives";
 import type { CompanionRank } from "@/lib/passives";
 import { finalStats } from "@/lib/stats";
 import {
@@ -48,10 +48,12 @@ type ArenaToken = {
   selected: boolean;
   outOfRange: boolean;
   airborne: boolean;
-  /** Escondido (estado mínimo) — selo só para o mestre. */
+  /** Escondido — selo só para o mestre. */
   hidden: boolean;
   /** Revelado pelo Rastro de Sangue — selo só na tela do Caçador. */
   rastro: boolean;
+  /** Revelado pelos Olhos do Predador do Batedor — visível para todos os jogadores por 2 turnos. */
+  revealed: boolean;
   pos: ArenaPos;
 };
 
@@ -255,6 +257,14 @@ function ArenaGrid({
                     🩸 RASTRO
                   </span>
                 )}
+                {token.revealed && (
+                  <span
+                    className="absolute -bottom-2 -left-2 z-20 flex items-center gap-0.5 rounded-full bg-amber-950/90 px-1 py-px text-[8px] font-bold text-amber-200 ring-1 ring-amber-400"
+                    aria-label="Revelado pelo Batedor"
+                  >
+                    👁️ REVELADO
+                  </span>
+                )}
               </div>
             </div>
           ))}
@@ -300,10 +310,21 @@ export function CombatPanel() {
   const setWarriorStance = usePlatis((s) => s.setWarriorStance);
   const armCavaleiroInvestida = usePlatis((s) => s.armCavaleiroInvestida);
   const meditateMonge = usePlatis((s) => s.meditateMonge);
+  const predictOraculo = usePlatis((s) => s.predictOraculo);
+  const prepareArmadilha = usePlatis((s) => s.prepareArmadilha);
+  const resolveArmadilha = usePlatis((s) => s.resolveArmadilha);
+  const reviveNecromanteServo = usePlatis((s) => s.reviveNecromanteServo);
+  const reviveNecromanteAlly = usePlatis((s) => s.reviveNecromanteAlly);
+  const summonInvocadorCreature = usePlatis((s) => s.summonInvocadorCreature);
+  // Armadilheiro: modo "escolher a casa" — o próximo clique no grid
+  // prepara a armadilha escondida naquela casa (ação do turno).
+  const [trapMode, setTrapMode] = useState(false);
   const descidaCelestial = usePlatis((s) => s.descidaCelestial);
   const setGladiadorAdversary = usePlatis((s) => s.setGladiadorAdversary);
   const setCombatHidden = usePlatis((s) => s.setCombatHidden);
-  const setArtificeProject = usePlatis((s) => s.setArtificeProject);
+  const createArtificeProject = usePlatis((s) => s.createArtificeProject);
+  const createDuelistaClone = usePlatis((s) => s.createDuelistaClone);
+  const chooseXamaSpirit = usePlatis((s) => s.chooseXamaSpirit);
   const tryCronomanteRewind = usePlatis((s) => s.tryCronomanteRewind);
   const setPaladinoOath = usePlatis((s) => s.setPaladinoOath);
   const setDomadorBond = usePlatis((s) => s.setDomadorBond);
@@ -569,12 +590,15 @@ const nextTurn = usePlatis((s) => s.nextTurn);
     .map((id) => {
       const fighter = resolveFighter(id);
       if (!fighter) return null;
-      // Escondido mínimo + Rastro de Sangue do Caçador: o token (a
+      // Escondido + detecção (Caçador/Batedor): o token (a
       // localização) some para os jogadores; o mestre vê com selo
-      // ESCONDIDO e o Caçador — só ele, decisão do Jota — vê com
-      // selo RASTRO quando o escondido está a ≤50% de HP. Aliados
-      // não veem nada (sistema completo é o Batedor).
+      // ESCONDIDO; o Caçador — só ele, decisão do Jota — vê com selo
+      // RASTRO quando o escondido está a ≤50% de HP; revelado pelo
+      // Batedor (Olhos do Predador, 2 turnos) aparece para TODOS os
+      // jogadores com selo REVELADO; o próprio Batedor enxerga o
+      // escondido a até 6 casas mesmo entre varreduras.
       const hidden = combatIsHidden(combatPassiveState, id);
+      const revealed = hidden && combatIsRevealed(combatPassiveState, id);
       const ownChar = ownId ? characters[ownId] ?? null : null;
       const hp = characters[id]?.current.hp ?? combatEnemies[id]?.current.hp ?? 0;
       const maxHp = characters[id]
@@ -584,7 +608,17 @@ const nextTurn = usePlatis((s) => s.nextTurn);
         hidden && ownChar &&
         classCacadorRastroReveals(combatPassiveState, ownChar, id, hp, maxHp),
       );
-      if (hidden && role !== "mestre" && !rastro) return null;
+      const batedorSees = Boolean(
+        hidden && ownChar &&
+        classBatedorDetects(
+          combatPassiveState,
+          ownChar,
+          id,
+          hp,
+          manhattan(positionOrDefault(ownChar.id), positionOrDefault(id)),
+        ),
+      );
+      if (hidden && role !== "mestre" && !rastro && !revealed && !batedorSees) return null;
       const isEnemy =
         Boolean(combatEnemies[id]) || id === BOSS_PARTICIPANT_ID;
       return {
@@ -604,7 +638,8 @@ const nextTurn = usePlatis((s) => s.nextTurn);
         outOfRange: defenderId === id && outOfRange,
         airborne: isAirborne(combatAirborne, id),
         hidden: hidden && role === "mestre",
-        rastro: rastro && role !== "mestre",
+        rastro: rastro && role !== "mestre" && !revealed,
+        revealed,
         pos: positionOrDefault(id),
       } satisfies ArenaToken;
     })
@@ -748,12 +783,33 @@ const nextTurn = usePlatis((s) => s.nextTurn);
               highlights={highlightByCell}
               tokens={arenaTokens}
               onCellClick={(x, y) => {
+                if (trapMode && attacker && "classId" in attacker && attacker.classId === "armadilheiro") {
+                  prepareArmadilha(attacker.id, x, y);
+                  setTrapMode(false);
+                  return;
+                }
                 if (!movingParticipantId) return;
                 sendCombatMove(movingParticipantId, x, y);
               }}
-              clickEnabled={canClickCells}
+              clickEnabled={canClickCells || trapMode}
             />
 
+            {/* Armadilheiro — Armadilha Mortal: as casas armadas são
+                escondidas dos jogadores; só o mestre vê (selo em
+                texto, padrão do estado escondido do Caçador). */}
+            {role === "mestre" && classArmadilheiroTraps(combatPassiveState).length > 0 && (
+              <p className="mt-2 text-center text-[11px] text-amber-300">
+                🪤 Armadilhas escondidas (só o mestre vê):{" "}
+                {classArmadilheiroTraps(combatPassiveState)
+                  .map((t) => `(${t.x},${t.y}) de ${characters[t.ownerId]?.name ?? "Armadilheiro"}`)
+                  .join(" · ")}
+              </p>
+            )}
+            {trapMode && (
+              <p className="mt-2 text-center text-[11px] font-semibold text-amber-300">
+                Clique numa casa do grid para preparar a armadilha escondida nela (gasta a ação do turno).
+              </p>
+            )}
             <div className="mt-2 flex flex-wrap justify-center gap-x-3 gap-y-1 text-[10px] text-muted">
               <span><span className="text-amber-400">■</span> Alcance {previewSkill ? `de ${previewSkill.name}` : "do ataque básico"}</span>
               <span><span className="text-red-400">■</span> Área de acerto</span>
@@ -777,6 +833,11 @@ const nextTurn = usePlatis((s) => s.nextTurn);
             {movingParticipantId && movingRemaining !== null && (
               <p className="mt-1 text-center text-[11px]">
                 Movimento de {characters[movingParticipantId]?.name ?? combatEnemies[movingParticipantId]?.name ?? "—"}: {movingRemaining}/{MOVE_PER_TURN} casas neste turno
+              </p>
+            )}
+            {attacker && defender && !classDuelistaCanInteract(combatPassiveState, attacker.id, defender.id) && (
+              <p className="mt-1 text-center text-[11px] font-semibold text-red-400">
+                ⚠ {defender.name} está isolado pelo Domínio do Duelo — só os participantes do Domínio interagem entre si
               </p>
             )}
             {attacker && defender && defenderDist !== null && (
@@ -937,6 +998,42 @@ const nextTurn = usePlatis((s) => s.nextTurn);
               onPick={(id) => select("defender", id)}
             />
           </div>
+          {combatActive && combatMode === "normal" && combatParticipants
+            .map((id) => characters[id])
+            .filter((ch) => ch && ch.classId === "xama")
+            .map((ch) => {
+              // Xamã — Pacto dos Espíritos: a escolha é no início da
+              // batalha, por quem controla o Xamã; escolhido, fica
+              // travado até o fim dela (na próxima batalha escolhe de
+              // novo). Sem escolha, nenhum ramo fica ativo.
+              const spirit = classXamaSpirit(combatPassiveState, ch);
+              const def = XAMA_SPIRITS.find((s) => s.id === spirit);
+              return (
+                <div key={ch.id} className="mt-3 flex flex-wrap items-center gap-1">
+                  <span className="text-[11px] text-muted">
+                    {ch.name} — Pacto dos Espíritos:
+                  </span>
+                  {def ? (
+                    <span className="text-[11px] font-semibold" title={`${def.detail} (travado até o fim desta batalha)`}>
+                      {def.name} (travado até o fim da batalha)
+                    </span>
+                  ) : (
+                    XAMA_SPIRITS.map((s) => (
+                      <Button
+                        key={s.id}
+                        size="sm"
+                        variant="secondary"
+                        type="button"
+                        title={`${s.detail} — vale até o fim desta batalha, sem troca durante ela`}
+                        onClick={() => chooseXamaSpirit(ch.id, s.id)}
+                      >
+                        {s.name}
+                      </Button>
+                    ))
+                  )}
+                </div>
+              );
+            })}
 <div className="mt-3 flex flex-wrap gap-2">
             <Button
               variant="secondary"
@@ -969,6 +1066,186 @@ const nextTurn = usePlatis((s) => s.nextTurn);
                 Meditar (adiar turno)
               </Button>
             )}
+            {attacker && "classId" in attacker && attacker.classId === "oraculo" && (() => {
+              // Presságio: o inimigo previsto é o DEFENSOR selecionado
+              // (seletor acima); os 3 botões escolhem o tipo da próxima
+              // ação dele. Prever gasta a ação do turno.
+              const prep = combatPassiveState.entries.find(
+                (e) => e.characterId === attacker.id && e.id === "class:oraculo:prep",
+              );
+              const stacks = prep?.stacks ?? 0;
+              const pendingKind = typeof prep?.meta?.predictKind === "string" ? prep.meta.predictKind : null;
+              return (
+                <span className="inline-flex flex-wrap items-center gap-1">
+                  {([
+                    ["ataque", "Prever: ele vai atacar"],
+                    ["movimento", "Prever: ele vai se mover"],
+                    ["skill", "Prever: ele vai usar skill"],
+                  ] as const).map(([kind, label]) => (
+                    <Button
+                      key={kind}
+                      size="sm"
+                      variant="secondary"
+                      type="button"
+                      disabled={!combatActive || !defender || defender.id === attacker.id}
+                      title={defender
+                        ? `Presságio (stacks ${stacks}/3): prevê que a próxima ação de ${defender.name} será ${kind} — acertar dá +1 stack; com 3, o próximo ataque dele contra o Oráculo é evitado (dano 0). Prever gasta a ação do turno.`
+                        : "Selecione o inimigo no seletor Defensor para prever a próxima ação dele"}
+                      onClick={() => defender && predictOraculo(attacker.id, defender.id, kind)}
+                    >
+                      {label}
+                    </Button>
+                  ))}
+                  <span className="text-[11px] text-muted">
+                    Presságio {stacks}/3{pendingKind ? ` · previsão pendente: ${pendingKind}` : ""}
+                  </span>
+                </span>
+              );
+            })()}
+            {attacker && "classId" in attacker && attacker.classId === "armadilheiro" && (() => {
+              const count = classArmadilheiroTraps(combatPassiveState, attacker.id).length;
+              return (
+                <Button
+                  size="sm"
+                  variant={trapMode ? "default" : "secondary"}
+                  type="button"
+                  disabled={!combatActive || count >= 3}
+                  title={count >= 3
+                    ? "Máx. 3 armadilhas ativas — uma precisa disparar para preparar outra"
+                    : "Preparar é a ação do turno: clique e depois escolha a casa no grid; a armadilha fica escondida (só o mestre vê a casa) e dispara em quem pisar"}
+                  onClick={() => setTrapMode(!trapMode)}
+                >
+                  {trapMode ? "Cancelar armadilha" : `Preparar armadilha escondida (${count}/3)`}
+                </Button>
+              );
+            })()}
+            {role === "mestre" && classArmadilheiroPendings(combatPassiveState).map((pend) => (
+              <span key={pend.pendingId} className="inline-flex flex-wrap items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 p-1">
+                <span className="text-[11px]">
+                  🪤 {characters[pend.victimId]?.name ?? combatEnemies[pend.victimId]?.name ?? "Vítima"} pisou numa armadilha de {characters[pend.ownerId]?.name ?? "Armadilheiro"} — mestre, escolha o tipo:
+                </span>
+                {ARMADILHA_TIPOS.map(({ tipo, label, detail }) => (
+                  <Button
+                    key={tipo}
+                    size="sm"
+                    variant="secondary"
+                    type="button"
+                    disabled={!combatActive}
+                    title={detail}
+                    onClick={() => resolveArmadilha(pend.pendingId, tipo)}
+                  >
+                    {label}
+                  </Button>
+                ))}
+              </span>
+            ))}
+            {attacker && "classId" in attacker && attacker.classId === "necromante" && (() => {
+              // Servos da Morte: reviver é a ação do turno do
+              // Necromante. Botão por cadáver registrado — inimigo do
+              // PvE volta como Servo (3 Almas, máx. 3 Servos); personagem
+              // caído pode voltar como Servo (era rival) ou como aliado
+              // com 10 HP (15 Almas) — o motor não tem times, quem
+              // controla o Necromante escolhe. O Servo/aliado age logo
+              // depois do Necromante.
+              const almas = classNecromanteAlmas(combatPassiveState, attacker.id);
+              const servos = classNecromanteServos(combatPassiveState, attacker.id);
+              const corpses = classNecromanteCorpses(combatPassiveState)
+                .filter((c) => c.id !== attacker.id && !combatParticipants.includes(c.id));
+              return (
+                <span className="inline-flex flex-wrap items-center gap-1">
+                  <span className="text-[11px] text-muted">
+                    Servos da Morte: Almas {almas}/15 · Servos {servos.length}/3
+                    {corpses.length === 0 ? " · nenhum cadáver revivível" : ""}
+                  </span>
+                  {corpses.map((corpse) => (
+                    <span key={corpse.id} className="inline-flex flex-wrap items-center gap-1">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        type="button"
+                        disabled={!combatActive || almas < 3 || servos.length >= 3}
+                        title={servos.length >= 3
+                          ? "Máx. 3 Servos ativos — um precisa cair para reviver outro"
+                          : almas < 3
+                            ? `Precisa de 3 Almas (tem ${almas})`
+                            : `Reviver ${corpse.name} como Servo com 50% dos atributos (consome 3 Almas; gasta a ação do turno; o Servo age logo depois do Necromante)`}
+                        onClick={() => reviveNecromanteServo(attacker.id, corpse.id)}
+                      >
+                        Reviver Servo: {corpse.name} (3 Almas)
+                      </Button>
+                      {corpse.kind === "character" && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          type="button"
+                          disabled={!combatActive || almas < 15}
+                          title={almas < 15
+                            ? `Precisa de 15 Almas (tem ${almas})`
+                            : `Reviver ${corpse.name} como aliado com 10 HP (consome as 15 Almas; gasta a ação do turno; ele age logo depois do Necromante)`}
+                          onClick={() => reviveNecromanteAlly(attacker.id, corpse.id)}
+                        >
+                          Reviver aliado: {corpse.name} (15 Almas, 10 HP)
+                        </Button>
+                      )}
+                    </span>
+                  ))}
+                </span>
+              );
+            })()}
+            {attacker && "classId" in attacker && attacker.classId === "invocador" && (() => {
+              // Vínculo de Invocação: invocar é a ação do turno e custa
+              // 10 MP (quem clica é quem controla o Invocador — não é
+              // concessão do mestre). 1 criatura ativa; invocar outra
+              // substitui a atual. Diferente da anterior = +1 stack;
+              // com 5 stacks e nível 20, o botão do ALEISTER libera
+              // (consome os stacks, dobro dos atributos básicos). A
+              // criatura age logo depois do Invocador.
+              const stacks = classInvocadorStacks(combatPassiveState, attacker.id);
+              const last = classInvocadorLast(combatPassiveState, attacker.id);
+              const active = classInvocadorSummons(combatPassiveState, attacker.id);
+              const aleisterReady = stacks >= INVOCADOR_MAX_STACKS && attacker.level >= INVOCADOR_ALEISTER_LEVEL;
+              const semMp = attacker.current.mp < INVOCADOR_SUMMON_MP_COST;
+              return (
+                <span className="inline-flex flex-wrap items-center gap-1">
+                  <span className="text-[11px] text-muted">
+                    Vínculo de Invocação: stacks {stacks}/{INVOCADOR_MAX_STACKS}
+                    {active.length ? ` · em campo: ${active[0].creatureName}` : " · nenhuma criatura em campo"}
+                    {last ? ` · anterior: ${last === INVOCADOR_ALEISTER_ID ? "ALEISTER" : (classInvocadorCreature(last)?.name ?? last)}` : ""}
+                  </span>
+                  {INVOCADOR_CREATURES.map((creature) => (
+                    <Button
+                      key={creature.id}
+                      size="sm"
+                      variant="secondary"
+                      type="button"
+                      disabled={!combatActive || semMp}
+                      title={semMp
+                        ? `Precisa de ${INVOCADOR_SUMMON_MP_COST} MP (tem ${attacker.current.mp})`
+                        : `Invocar ${creature.name} (${creature.detail}; atributos derivados dos do Invocador) por ${INVOCADOR_SUMMON_MP_COST} MP — gasta a ação do turno, substitui a invocação atual e age logo depois do Invocador${last === creature.id ? "; mesma criatura da anterior: sem stack" : "; diferente da anterior: +1 stack"}`}
+                      onClick={() => summonInvocadorCreature(attacker.id, creature.id)}
+                    >
+                      Invocar {creature.name} ({INVOCADOR_SUMMON_MP_COST} MP)
+                    </Button>
+                  ))}
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    type="button"
+                    disabled={!combatActive || semMp || !aleisterReady}
+                    title={aleisterReady
+                      ? (semMp
+                        ? `Precisa de ${INVOCADOR_SUMMON_MP_COST} MP (tem ${attacker.current.mp})`
+                        : `Invocar ALEISTER por ${INVOCADOR_SUMMON_MP_COST} MP — consome os ${INVOCADOR_MAX_STACKS} stacks, dobro dos atributos básicos do Invocador, substitui a invocação atual e age logo depois dele`)
+                      : stacks < INVOCADOR_MAX_STACKS
+                        ? `ALEISTER exige ${INVOCADOR_MAX_STACKS} stacks (tem ${stacks}) e nível ${INVOCADOR_ALEISTER_LEVEL}`
+                        : `ALEISTER exige nível ${INVOCADOR_ALEISTER_LEVEL} (está no nível ${attacker.level})`}
+                    onClick={() => summonInvocadorCreature(attacker.id, INVOCADOR_ALEISTER_ID)}
+                  >
+                    Invocar ALEISTER ({INVOCADOR_SUMMON_MP_COST} MP)
+                  </Button>
+                </span>
+              );
+            })()}
             {attacker && "classId" in attacker && attacker.classId === "cavaleiro-celeste" && (() => {
               const celAr = combatPassiveState.entries.find(
                 (e) => e.characterId === attacker.id && e.id === "class:celeste:ar",
@@ -999,19 +1276,90 @@ const nextTurn = usePlatis((s) => s.nextTurn);
               </Button>
             )}
             {role === "mestre" && defender && (
-              <Button size="sm" variant="secondary" type="button" disabled={!combatActive} title="Estado escondido mínimo: some do grid dos jogadores; Caçador vê pelo Rastro de Sangue a ≤50% de HP (só ele)" onClick={() => setCombatHidden(defender.id, !combatIsHidden(combatPassiveState, defender.id))}>
+              <Button size="sm" variant="secondary" type="button" disabled={!combatActive} title="Estado escondido: some do grid dos jogadores; Caçador vê pelo Rastro de Sangue a ≤50% de HP (só ele); Batedor detecta a até 6 casas e revela aos aliados por 2 turnos" onClick={() => setCombatHidden(defender.id, !combatIsHidden(combatPassiveState, defender.id))}>
                 {combatIsHidden(combatPassiveState, defender.id) ? "Revelar defensor" : "Esconder defensor"}
               </Button>
             )}
-            {attacker && "classId" in attacker && attacker.classId === "artifice" && (
-              <div className="flex flex-wrap gap-1">
-                {([1, 2, 3] as const).map((tier) => (
-                  <Button key={tier} size="sm" variant="secondary" type="button" onClick={() => setArtificeProject(attacker.id, tier)}>
-                    Projeto {tier}
+            {attacker && "classId" in attacker && attacker.classId === "artifice" && (() => {
+              // Mestre das Criações: criar projeto é a ação do turno
+              // e custa 10 MP (quem clica é quem controla o
+              // Artífice — não é concessão do mestre). Ordem
+              // 1→2→3→Engenhoca Viva; projetos coexistem (1 de
+              // cada), destruído pode ser refeito e cada um age
+              // logo depois do Artífice.
+              const completed = classArtificeCompleted(combatPassiveState, attacker.id);
+              const active = classArtificeProjects(combatPassiveState, attacker.id);
+              const semMp = attacker.current.mp < ARTIFICE_PROJECT_MP_COST;
+              return (
+                <span className="inline-flex flex-wrap items-center gap-1">
+                  <span className="text-[11px] text-muted">
+                    Mestre das Criações: completados {completed.filter((t) => t <= 3).length}/3
+                    {active.length ? ` · em campo: ${active.map((pr) => pr.projectName).join(", ")}` : " · nenhum projeto em campo"}
+                  </span>
+                  {ARTIFICE_PROJECTS.map((project) => {
+                    const can = classArtificeCanCreate(combatPassiveState, attacker, project.tier);
+                    const isEngenhoca = project.tier === ARTIFICE_ENGENHOCA_TIER;
+                    return (
+                      <Button
+                        key={project.tier}
+                        size="sm"
+                        variant="secondary"
+                        type="button"
+                        disabled={!combatActive || semMp || !can.ok}
+                        title={!can.ok
+                          ? `${project.name}: ${can.reason}`
+                          : semMp
+                            ? `Precisa de ${ARTIFICE_PROJECT_MP_COST} MP (tem ${attacker.current.mp})`
+                            : `Criar ${project.name} (${project.detail} do Artífice) por ${ARTIFICE_PROJECT_MP_COST} MP — gasta a ação do turno, entra como entidade e age logo depois do Artífice${isEngenhoca ? "; soma aos projetos em campo" : ""}`}
+                        onClick={() => createArtificeProject(attacker.id, project.tier as 1 | 2 | 3 | 4)}
+                      >
+                        Criar {project.name} ({ARTIFICE_PROJECT_MP_COST} MP)
+                      </Button>
+                    );
+                  })}
+                </span>
+              );
+            })()}
+            {attacker && "classId" in attacker && attacker.classId === "duelista" && (() => {
+              // Domínio do Duelo: cada acerto +1 stack; aos 3 puxa
+              // os atingidos (capacidade cresce a cada vitória:
+              // 1 → 2 → 3) para o combate separado. Criar o Clone
+              // (50%) é a ação do turno e custa 10 EST; dentro do
+              // Domínio ele entra junto (1 por ativação).
+              const domain = classDuelistaDomain(combatPassiveState, attacker.id);
+              const stacks = classDuelistaStacks(combatPassiveState, attacker.id);
+              const capacity = classDuelistaCapacity(combatPassiveState, attacker.id);
+              const cloneId = classDuelistaClone(combatPassiveState, attacker.id);
+              const can = classDuelistaCanCreateClone(combatPassiveState, attacker);
+              const semEst = attacker.current.est < DUELISTA_CLONE_EST_COST;
+              const pulledNames = domain
+                ? domain.pulledIds.map((id) => characters[id]?.name ?? combatEnemies[id]?.name ?? id).join(", ")
+                : "";
+              const sideCount = 1 + (cloneId ? 1 : 0);
+              return (
+                <span className="inline-flex flex-wrap items-center gap-1">
+                  <span className="text-[11px] text-muted">
+                    {domain
+                      ? `Domínio do Duelo ${domain.pulledIds.length}x${sideCount} — puxado(s): ${pulledNames} · +25% contra eles${cloneId ? " · Clone em campo" : ""}`
+                      : `Domínio do Duelo: stacks ${stacks}/3 · próxima ativação leva até ${capacity} atingido(s)${cloneId ? " · Clone em campo" : ""}`}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    type="button"
+                    disabled={!combatActive || semEst || !can.ok}
+                    title={!can.ok
+                      ? `Clone: ${can.reason}`
+                      : semEst
+                        ? `Precisa de ${DUELISTA_CLONE_EST_COST} EST (tem ${attacker.current.est})`
+                        : `Criar Clone com 50% dos atributos por ${DUELISTA_CLONE_EST_COST} EST — gasta a ação do turno, age logo depois do Duelista${domain ? " e entra no Domínio" : ""}; se Original ou Clone cair, o sobrevivente vira o Original`}
+                    onClick={() => createDuelistaClone(attacker.id)}
+                  >
+                    Criar Clone ({DUELISTA_CLONE_EST_COST} EST)
                   </Button>
-                ))}
-              </div>
-            )}
+                </span>
+              );
+            })()}
             {attacker && "classId" in attacker && attacker.classId === "cronomante" && defender && (
               <Button size="sm" variant="secondary" type="button" disabled={!combatActive} onClick={() => tryCronomanteRewind(attacker.id, defender.id)}>
                 Retrocesso Temporal
