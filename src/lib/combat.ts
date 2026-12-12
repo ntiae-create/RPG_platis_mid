@@ -579,8 +579,9 @@ export function resolveEnemyAttack(opts: {
   // inimigo previsto contra o Oráculo é evitado automaticamente
   // (dano 0) e os stacks zeram. Só consome se o ataque acertaria —
   // erro do inimigo não gasta os stacks. Só vale para defensor
-  // personagem (inimigos não têm classe). Contra-ataque não passa por
-  // aqui com estado (limite pré-existente).
+  // personagem (inimigos não têm classe). No contra-ataque, o alvo
+  // é inimigo neste resolver, então a esquiva não se aplica aqui;
+  // contra personagem ela vale no resolveAttack.
   if (hit && "raceId" in opts.defender) {
     const dodge = classOraculoTryDodge(passiveState, opts.defender, opts.attacker.id);
     if (dodge.dodged) {
@@ -826,6 +827,25 @@ export function resolveEnemyAttack(opts: {
     const du = classDuelistaOnHit(passiveState, opts.attacker, opts.defender.id);
     if (du.mult && du.mult !== 1) damage = Math.round(damage * du.mult);
     if (du.note) { notes.push(du.note); logs.push(log("passive", `${opts.attacker.name}: ${du.note}`)); }
+  }
+
+  // Ronin — Postura de Espera (PvE): mesmo consumo do PvP. A Postura
+  // arma no início do turno (loja) e o próximo acerto causa +50%
+  // (com crítico garantido contra alvo a ≤30% HP, conforme a nota do
+  // corpo da passiva); antes ela só consumia no resolveAttack, então
+  // contra inimigos armava mas nunca disparava. Erro não consome
+  // (este bloco só roda quando hit). Só vale para atacante
+  // personagem ("raceId"); inimigos não têm classe.
+  if (hit && "raceId" in opts.attacker) {
+    const rn = classRoninConsume(
+      passiveState,
+      opts.attacker,
+      dStats.hp > 0 ? opts.defender.current.hp / dStats.hp : 1,
+    );
+    if (rn.mult !== 1) {
+      damage = Math.round(damage * rn.mult);
+      if (rn.note) { notes.push(rn.note); logs.push(log("passive", `${opts.attacker.name}: ${rn.note}`)); }
+    }
   }
 
   // Ronin — Vingança dos 47 (PvE): +25% de dano contra o inimigo

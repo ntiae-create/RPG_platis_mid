@@ -7242,8 +7242,8 @@ export const usePlatis = create<AppState>()(
         // virado para o alvo (acerto ou erro — ele olhou para lá). É
         // essa direção que define as costas dele quando for defendido.
         // Vale para personagem e inimigo; sem posição dos dois lados,
-        // nada é gravado. O contra-ataque não passa por aqui
-        // (resolveCounter não grava direção — limite pré-existente).
+        // nada é gravado. O contra-ataque grava a direção no
+        // resolveCounter, pelo mesmo caminho.
         if (
           assassinAtkPos &&
           assassinDefPos &&
@@ -9133,17 +9133,61 @@ export const usePlatis = create<AppState>()(
           current: { ...def.current, est: def.current.est - 3 },
         });
 
+        // Contra-ataque é um ataque normal para as passivas: passa o
+        // estado de combate (antes ele era descartado aqui, então
+        // stacks não acumulavam e efeitos armados não consumiam),
+        // os efeitos de status, a Harmonia do Bardo aliado e as
+        // posições/Furtividade do Assassino — mesmo contexto do
+        // rollCombat. O resultado NÃO reabre pendingCounter: não há
+        // contra-ataque contra contra-ataque.
+        const counterAttacker = get().characters[def.id];
+        const harmonyBardoId = s.combatParticipants.find((pid) => {
+          const c = get().characters[pid];
+          return Boolean(c && c.classId === "bardo" && c.current.hp > 0 &&
+            classDuelistaCanInteract(s.combatPassiveState, pid, def.id));
+        }) ?? null;
+        const counterAtkPos = s.combatPositions[def.id] ?? null;
+        const counterDefPos = s.combatPositions[atk.id] ?? null;
+        const counterFromStealth =
+          counterAttacker.classId === "assassino"
+            ? classAssassinIsStealth(s.combatPassiveState, def.id)
+            : false;
         const res = "raceId" in atk
           ? resolveAttack({
-              attacker: get().characters[def.id],
+              attacker: counterAttacker,
               defender: atk,
               kind: "physical",
+              bardoId: harmonyBardoId,
+              statusEffects: s.combatStatusEffects,
+              passiveState: s.combatPassiveState,
+              fromStealth: counterFromStealth,
+              attackerPos: counterAtkPos,
+              defenderPos: counterDefPos,
             })
           : resolveEnemyAttack({
-              attacker: get().characters[def.id],
+              attacker: counterAttacker,
               defender: atk,
               kind: "physical",
+              bardoId: harmonyBardoId,
+              statusEffects: s.combatStatusEffects,
+              passiveState: s.combatPassiveState,
+              fromStealth: counterFromStealth,
+              attackerPos: counterAtkPos,
+              defenderPos: counterDefPos,
             });
+        if (res.passiveState) {
+          set({ combatPassiveState: res.passiveState });
+        }
+        // Assassino: contra-atacar também grava a direção do
+        // contra-atacante virado para o alvo, como um ataque normal.
+        if (
+          counterAtkPos &&
+          counterDefPos &&
+          (counterAtkPos.x !== counterDefPos.x || counterAtkPos.y !== counterDefPos.y) &&
+          classAssassinRecordFacing(get().combatPassiveState, def.id, counterAtkPos, counterDefPos)
+        ) {
+          set({ combatPassiveState: get().combatPassiveState });
+        }
 
         if (res.hit && res.damage > 0) {
           if ("raceId" in atk) {
@@ -9169,6 +9213,154 @@ export const usePlatis = create<AppState>()(
           }
         }
 
+        // Efeitos devolvidos pelo resolver também valem no
+        // contra-ataque (mesmo consumo do rollCombat): sem isto, a
+        // passiva consumiria o estado mas o efeito não entraria.
+        if (res.hit && res.damage > 0) {
+          if (res.applyBlind) {
+            get().applyCombatStatusEffect("blind", atk.id, { duration: 1, sourceId: def.id });
+          }
+          if (res.applyPoison) {
+            get().applyCombatStatusEffect("poison", atk.id, { duration: 2, sourceId: def.id });
+          }
+          if (res.applyStun) {
+            get().applyCombatStatusEffect("stun", atk.id, { duration: 1, sourceId: def.id });
+          }
+          if (res.applyFreeze) {
+            get().applyCombatStatusEffect("freeze", atk.id, { duration: 1, sourceId: def.id });
+            const st = get().combatPassiveState;
+            if (!st.entries.some((e) => e.characterId === atk.id && e.id === "class:cryomante:resfriado")) {
+              st.entries.push({ id: "class:cryomante:resfriado", characterId: atk.id, origin: "class", name: "Resfriado", stacks: 0, maxStacks: 1, turnsRemaining: 3, active: true, meta: {} });
+              set({ combatPassiveState: st });
+            }
+          }
+          if (res.restoreMp && counterAttacker.classId === "mago") {
+            const magoNow = get().characters[def.id];
+            if (magoNow) {
+              get().patchCharacter(def.id, {
+                current: { ...magoNow.current, mp: finalStats(magoNow).mp },
+              });
+              res.log.push({ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `${def.name}: Octagrama Arcano — MP restaurado` });
+            }
+          }
+          if (res.magoVisualEffects?.length) {
+            res.log.push({ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `${def.name}: Octagrama Arcano — ${res.magoVisualEffects.join(", ")}` });
+          }
+          if (res.druidaComunhao && counterAttacker.classId === "druida") {
+            const druidaNow = get().characters[def.id];
+            if (druidaNow) {
+              const maxHp = finalStats(druidaNow).hp;
+              const maxMp = finalStats(druidaNow).mp;
+              get().patchCharacter(def.id, {
+                current: {
+                  ...druidaNow.current,
+                  hp: Math.min(maxHp, druidaNow.current.hp + Math.floor(maxHp * 0.10)),
+                  mp: Math.min(maxMp, druidaNow.current.mp + Math.floor(maxMp * 0.10)),
+                },
+              });
+              get().applyCombatStatusEffect("int", def.id, { sourceId: def.id, stacks: 1, duration: 2, power: 2 });
+              res.log.push({ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `${def.name}: Comunhão com a Natureza — +10% HP, +10% MP, +2 INT (2 turnos)` });
+            }
+          }
+        }
+        if (res.hit && res.applyCorrosao) {
+          const appliedCor = get().applyCombatStatusEffect("corrosao", atk.id, {
+            duration: 2,
+            sourceId: res.corrosaoSourceId ?? def.id,
+          });
+          if (appliedCor) {
+            res.log.push({ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `${atk.name} está Corroído — −4 HP/turno por 2 turnos (não sai na limpeza)` });
+          }
+        }
+        if (res.hit && res.applyInversao && counterAttacker.classId === "ilusionista") {
+          const appliedInv = get().applyCombatStatusEffect("inversao", atk.id, {
+            duration: 2,
+            sourceId: def.id,
+            power: res.mundoInvertido ? 1 : 0,
+          });
+          if (appliedInv) {
+            const replacedId = res.replacedInversaoTargetId;
+            if (replacedId && replacedId !== atk.id) {
+              const replacedEffect = get().combatStatusEffects.find(
+                (e) => e.id === "inversao" && e.targetId === replacedId,
+              );
+              if (replacedEffect && replacedEffect.sourceId === def.id) {
+                get().removeCombatStatusEffect("inversao", replacedId);
+                const replacedName =
+                  get().characters[replacedId]?.name ??
+                  get().combatEnemies[replacedId]?.name ??
+                  replacedId;
+                res.log.push({ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `${replacedName} não está mais invertido (a Inversão Sensorial passou para ${atk.name})` });
+              }
+            }
+            res.log.push({
+              id: uid("lg"),
+              at: Date.now(),
+              kind: "passive" as const,
+              text: res.mundoInvertido
+                ? `${atk.name} está Invertido — movimento espelhado e atributos trocados (ATK↔DEF, ATK MGC↔RES, AGI↔INT) por 2 turnos (Mundo Invertido)`
+                : `${atk.name} está Invertido — movimento espelhado por 2 turnos`,
+            });
+          }
+        }
+        if (res.hit && res.cavaleiroInvestida && counterAttacker.classId === "cavaleiro") {
+          const targetNow = get().characters[atk.id] ?? get().combatEnemies[atk.id];
+          if (targetNow && targetNow.current.hp > 0) {
+            const positions = get().combatPositions;
+            const occupants = get().combatParticipants
+              .filter((pid) => pid !== def.id && pid !== atk.id && positions[pid])
+              .map((pid) => {
+                const ch = get().characters[pid];
+                const en = get().combatEnemies[pid];
+                const hp = ch?.current.hp ?? en?.current.hp ?? 1;
+                return {
+                  id: pid,
+                  x: positions[pid].x,
+                  y: positions[pid].y,
+                  hp,
+                  enemy: Boolean(en) || ("raceId" in atk && Boolean(ch)),
+                };
+              })
+              .filter((o) => o.hp > 0);
+            const push = classCavaleiroInvestidaPush(
+              positions[def.id],
+              positions[atk.id],
+              occupants,
+              ARENA_COLS,
+              ARENA_ROWS,
+            );
+            if (push.pushed && push.to) {
+              set({ combatPositions: { ...get().combatPositions, [atk.id]: push.to } });
+              res.log.push({ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `${def.name}: Investida empurra ${atk.name} 1 casa para longe` });
+            } else if (push.collisionId) {
+              const other = get().characters[push.collisionId] ?? get().combatEnemies[push.collisionId];
+              const amt = res.cavaleiroInvestida.collisionDamage;
+              if (other && amt > 0) {
+                for (const victimId of [atk.id, push.collisionId]) {
+                  const victimCh = get().characters[victimId];
+                  if (victimCh) {
+                    const appliedC = applyDamage(victimCh, amt, { paradoxo: ritaParadoxoOpts(get()) });
+                    get().patchCharacter(victimId, { current: appliedC.ch.current });
+                  } else {
+                    const victimEn = get().combatEnemies[victimId];
+                    if (victimEn) {
+                      set({
+                        combatEnemies: {
+                          ...get().combatEnemies,
+                          [victimId]: { ...victimEn, current: { ...victimEn.current, hp: Math.max(0, victimEn.current.hp - amt) } },
+                        },
+                      });
+                    }
+                  }
+                }
+                res.log.push({ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `${def.name}: Investida — ${atk.name} colide com ${other.name}; ambos sofrem ${amt} de dano (20% do ATK)` });
+              }
+            } else if (push.blocked === "edge" || push.blocked === "ally") {
+              res.log.push({ id: uid("lg"), at: Date.now(), kind: "passive" as const, text: `${def.name}: Investida — ${atk.name} não é empurrado (${push.blocked === "edge" ? "borda da arena" : "aliado atrás"}); obstáculo não conta como colisão` });
+            }
+          }
+        }
+
         set({
           pendingCounter: null,
           combatLog: [
@@ -9179,7 +9371,7 @@ export const usePlatis = create<AppState>()(
               text: `${def.name} contra-ataca (−3 EST).`,
             },
             ...res.log,
-            ...s.combatLog,
+            ...get().combatLog,
           ].slice(0, 80),
         });
       },
