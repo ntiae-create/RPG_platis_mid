@@ -306,7 +306,8 @@ export function CombatPanel() {
   const tryCronomanteRewind = usePlatis((s) => s.tryCronomanteRewind);
   const setPaladinoOath = usePlatis((s) => s.setPaladinoOath);
   const setDomadorBond = usePlatis((s) => s.setDomadorBond);
-  const setMarioneteLink = usePlatis((s) => s.setMarioneteLink);
+  const recreateMarionete = usePlatis((s) => s.recreateMarionete);
+  const useSombraneco = usePlatis((s) => s.useSombraneco);
   const assimilateTarget = usePlatis((s) => s.assimilateTarget);
   const npcs = usePlatis((s) => s.npcs);
   const addNpcToCombat = usePlatis((s) => s.addNpcToCombat);
@@ -1019,11 +1020,48 @@ const nextTurn = usePlatis((s) => s.nextTurn);
                 Laço Bestial
               </Button>
             )}
-            {attacker && "classId" in attacker && attacker.classId === "mestre-de-marionetes" && defender && (
-              <Button size="sm" variant="secondary" type="button" onClick={() => setMarioneteLink(attacker.id, defender.id)}>
-                Vincular Fio
-              </Button>
-            )}
+            {attacker && "classId" in attacker && attacker.classId === "mestre-de-marionetes" && defender && (() => {
+              const fio = combatPassiveState.entries.find(
+                (e) => e.characterId === attacker.id && e.id === "class:marionete:fio",
+              );
+              const puppetHp = typeof fio?.meta?.puppetHp === "number" ? fio.meta.puppetHp : 0;
+              const puppetMaxHp = typeof fio?.meta?.puppetMaxHp === "number" ? fio.meta.puppetMaxHp : 0;
+              const marioneteAtiva = Boolean(fio?.active) && puppetHp > 0;
+              return (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  type="button"
+                  disabled={!combatActive || marioneteAtiva}
+                  title={marioneteAtiva
+                    ? `Marionete ativa (HP ${puppetHp}/${puppetMaxHp}) — o dano recebido divide ¾ Mestre / ¼ Marionete`
+                    : "Cria uma nova Marionete com HP cheio (¼ do HP máximo do Mestre); descarta uma Sombraneco ainda pronta"}
+                  onClick={() => recreateMarionete(attacker.id)}
+                >
+                  Nova Marionete{marioneteAtiva ? ` (HP ${puppetHp}/${puppetMaxHp})` : ""}
+                </Button>
+              );
+            })()}
+            {attacker && "classId" in attacker && attacker.classId === "mestre-de-marionetes" && defender && (() => {
+              const fio = combatPassiveState.entries.find(
+                (e) => e.characterId === attacker.id && e.id === "class:marionete:fio",
+              );
+              const sombranecoPronta = fio?.meta?.sombraneco === true;
+              return (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  type="button"
+                  disabled={!combatActive || !sombranecoPronta}
+                  title={sombranecoPronta
+                    ? "Ação livre na sua vez: imobiliza o defensor selecionado por 1 turno (1 uso por marionete perdida)"
+                    : "Perca a Marionete (HP dela zerado) para desbloquear a Sombraneco"}
+                  onClick={() => useSombraneco(attacker.id, defender.id)}
+                >
+                  Marionete Sombraneco (imobilizar defensor){sombranecoPronta ? "" : " — sem marionete perdida"}
+                </Button>
+              );
+            })()}
             <Button disabled={!attacker || !defender} onClick={() => rollCombat("physical")}>
               Ataque físico
             </Button>

@@ -18,6 +18,8 @@ import {
   raceStunChance,
   classAttackerStatMods,
   classAssassinDamageMult,
+  classAssassinFromBehind,
+  classDomadorStatMods,
   classMagoConsumePrime,
   classRunomanteConsumeDeath,
   classBufaoConsumeExtremist,
@@ -189,6 +191,18 @@ export function resolveEnemyAttack(opts: {
   /** Id do Bardo aliado vivo, quando houver (a Harmonia vive nele). */
   bardoId?: string | null;
   passiveState?: ReturnType<typeof emptyPassiveState>;
+  /**
+   * Assassino — Ponto Fraco (11/12/2026): mesmo caminho do PvP
+   * (furtividade lida do estado + casa oposta à direção do defensor).
+   * Este resolver não tinha o gancho — contra inimigos o +25% nunca
+   * entrava. Só vale para atacante personagem ("raceId").
+   */
+  fromStealth?: boolean;
+  attackerPos?: { x: number; y: number } | null;
+  defenderPos?: { x: number; y: number } | null;
+  fromBehind?: boolean;
+  /** Domador — Laço Bestial (PvE): mesma flag do PvP (até 3 casas da criatura). */
+  domadorNearCreature?: boolean;
 }): CombatResolution {
   const passiveState = opts.passiveState ?? emptyPassiveState();
 
@@ -217,6 +231,18 @@ export function resolveEnemyAttack(opts: {
     if (danAgi) {
       aStats = applyStatMods(aStats, { agi: danAgi });
       notes.push(`Dança: AGI +${danAgi}`);
+    }
+  }
+
+  // Domador — Laço Bestial (PvE): +2 AGI perto da criatura vinculada
+  // (até 3 casas — a loja calcula) e Fúria +3 ATK/+3 AGI. Mesmo padrão
+  // dos ganchos acima (o agregador não roda neste resolver). Só vale
+  // para atacante personagem ("raceId").
+  if ("raceId" in opts.attacker) {
+    const domMods = classDomadorStatMods(passiveState, opts.attacker, Boolean(opts.domadorNearCreature));
+    if (domMods.atk || domMods.agi) {
+      aStats = applyStatMods(aStats, domMods);
+      notes.push(domMods.atk ? "Fúria de Domador: ATK +3 · AGI +3" : "Laço Bestial: AGI +2 (perto da criatura)");
     }
   }
 
@@ -286,6 +312,24 @@ export function resolveEnemyAttack(opts: {
   const damageDie = hit ? rollDie(sides) : 0;
   let damage = hit ? Math.round(damageDie * mult) : 0;
   const counterAvailable = defenderRoll >= 17 && defenderRoll > attackerRoll;
+
+  // Assassino — Ponto Fraco (PvE): +25% pelas costas ou em
+  // Furtividade, mesmo gancho do PvP (antes não existia neste
+  // resolver). Entra logo após o dano base, antes das reduções do
+  // defensor — mesma ordem do resolveAttack. Só vale para atacante
+  // personagem ("raceId"); inimigos não têm classe.
+  if (hit && damage > 0 && "raceId" in opts.attacker) {
+    const as = classAssassinDamageMult(
+      opts.attacker,
+      Boolean(opts.fromStealth),
+      opts.fromBehind ??
+        classAssassinFromBehind(passiveState, opts.defender.id, opts.attackerPos, opts.defenderPos),
+    );
+    if (as.mult !== 1) {
+      damage = Math.round(damage * as.mult);
+      if (as.note) { notes.push(as.note); logs.push(log("passive", `${opts.attacker.name}: ${as.note}`)); }
+    }
+  }
 
   // Cavaleiro Celeste — Ascensão (PvE): −30% de dano corpo a corpo
   // recebido enquanto aéreo. Não existia neste resolver — contra
@@ -553,6 +597,21 @@ export function resolveAttack(opts: {
   attackerRoll?: number;
   defenderRoll?: number;
   fromStealth?: boolean;
+  /**
+   * Assassino — Ponto Fraco (11/12/2026): posições no grid para a
+   * checagem de "pelas costas" (casa oposta à direção do defensor,
+   * lida do passiveState). `fromBehind` explícito sobrepõe a conta.
+   * Sem posições nem flag, não há bônus pelas costas.
+   */
+  attackerPos?: { x: number; y: number } | null;
+  defenderPos?: { x: number; y: number } | null;
+  fromBehind?: boolean;
+  /**
+   * Domador — Laço Bestial (11/12/2026): o atacante Domador está a até
+   * 3 casas (Manhattan) da criatura vinculada? A loja calcula das
+   * posições; aqui só entra o +2 AGI de proximidade (ou a Fúria).
+   */
+  domadorNearCreature?: boolean;
   allyNearby?: boolean;
   naturalTerrain?: boolean;
   passiveState?: PassiveCombatState;
@@ -599,6 +658,16 @@ export function resolveAttack(opts: {
   aStats = applyStatMods(aStats, classLanceiroStatMods(opts.attacker));
   aStats = applyStatMods(aStats, classDruidaStatMods(opts.attacker, Boolean(opts.naturalTerrain)));
   aStats = applyStatMods(aStats, classGladiadorStatMods(passiveState, opts.attacker));
+  {
+    // Domador — Laço Bestial: +2 AGI perto da criatura vinculada (até
+    // 3 casas, Manhattan — a loja calcula e passa a flag); Fúria de
+    // Domador +3 ATK/+3 AGI por 3 turnos após a criatura cair.
+    const domMods = classDomadorStatMods(passiveState, opts.attacker, Boolean(opts.domadorNearCreature));
+    if (domMods.atk || domMods.agi) {
+      aStats = applyStatMods(aStats, domMods);
+      notes.push(domMods.atk ? "Fúria de Domador: ATK +3 · AGI +3" : "Laço Bestial: AGI +2 (perto da criatura)");
+    }
+  }
   if (classMods.atk) notes.push(`Classe: ATK +${classMods.atk}`);
   if (classMods.atkMgc) notes.push(`Classe: ATK MGC +${classMods.atkMgc}`);
   if (classMods.agi) notes.push(`Classe: AGI +${classMods.agi}`);
@@ -739,7 +808,12 @@ export function resolveAttack(opts: {
     }
 
     {
-      const as = classAssassinDamageMult(opts.attacker, Boolean(opts.fromStealth));
+      const as = classAssassinDamageMult(
+        opts.attacker,
+        Boolean(opts.fromStealth),
+        opts.fromBehind ??
+          classAssassinFromBehind(passiveState, opts.defender.id, opts.attackerPos, opts.defenderPos),
+      );
       if (as.mult !== 1) {
         damage = Math.round(damage * as.mult);
         if (as.note) notes.push(as.note);

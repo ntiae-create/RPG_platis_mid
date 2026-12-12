@@ -376,7 +376,7 @@ const rows: Row[] = [
     primary: "int",
     bonus: {},
     passive: "Fios do Destino",
-    desc: "A Marionete é sua principal arma e é controlada por fios. Ela age sob o comando do Mestre de Marionetes. Pode criar um vínculo com um inimigo dentro do alcance. 20% do dano causado ao Mestre de Marionetes é transferido ao alvo vinculado. Apenas 1 Marionete pode estar ativa. Marionete Sombraneco: após perder a Marionete, pode escolher um inimigo e utilizar sua sombra para imobilizá-lo por 1 turno.",
+    desc: "A Marionete é sua principal arma e é controlada por fios. Ela age sob o comando do Mestre de Marionetes. A Marionete tem HP próprio, igual a ¼ do HP máximo do Mestre de Marionetes, e começa o combate com ele cheio. O dano sofrido pelo Mestre de Marionetes divide: ¾ nele e ¼ na Marionete. Apenas 1 Marionete pode estar ativa. Marionete Sombraneco: após perder a Marionete (HP dela zerado), pode escolher um inimigo e utilizar sua sombra para imobilizá-lo por 1 turno.",
   },
 
   {

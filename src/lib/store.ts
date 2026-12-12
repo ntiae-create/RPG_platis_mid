@@ -149,7 +149,7 @@ import {
   classCacadorRastroScan,
   classCavaleiroArmInvestida,
   classCavaleiroInvestidaPush,
-  classMarioneteShareToLinked,
+  classMarioneteAbsorbDamage,
   classDomadorShareDamage,
   classPaladinoShareDamage,
   classFeiticeiroOnSkill,
@@ -213,12 +213,20 @@ import {
   raceVampireLifestealMult,
   classTankDamageTakenMult,
   classGuerreiroSetStance,
-  classMarioneteSetLink,
+  classMarioneteCombatStart,
+  classMarioneteRecreate,
+  classMarioneteOnPuppetLost,
+  classMarioneteSombranecoReady,
+  classMarioneteConsumeSombraneco,
   classDomadorSetBond,
+  classDomadorOnCreatureDefeated,
+  classAssassinRecordFacing,
+  classAssassinIsStealth,
   classPaladinoCombatStart,
   registerLazuliHit,
   computeTankShare,
   type PassiveCombatState,
+  type PassiveRuntimeEntry,
 } from "./passives";
 import { xpToNextLevel } from "@/data/progression";
 import { uid } from "./utils";
@@ -566,6 +574,7 @@ type AppState = {
   armCavaleiroInvestida: (characterId: string) => void;
   /** Monge — Meditação: adia o turno (perde a vez, ataca no fim da rodada com +20% do ATK). */
   meditateMonge: (characterId: string) => void;
+  useSombraneco: (characterId: string, targetId: string) => void;
   /** Cavaleiro Celeste — Descida Celestial: ação livre 1x por turno enquanto aéreo (+30% de dano, pousa no chão, não gasta a ação do turno). */
   descidaCelestial: (characterId: string) => void;
   setGladiadorAdversary: (characterId: string, targetId: string) => void;
@@ -581,7 +590,7 @@ type AppState = {
   tryRitaParadoxo: (targetId: string) => void;
   setPaladinoOath: (characterId: string, allyId: string) => void;
   setDomadorBond: (characterId: string, creatureId: string) => void;
-  setMarioneteLink: (characterId: string, linkedId: string) => void;
+  recreateMarionete: (characterId: string) => void;
   assimilateTarget: (doppelId: string, targetId: string) => void;
   startWorldBossCombat: (bossId: string, level: number) => void;
   worldBossAttack: (characterId: string) => void;
@@ -1883,6 +1892,17 @@ export const usePlatis = create<AppState>()(
             [id]: remaining - cost,
           },
         });
+
+        // Assassino — Ponto Fraco (11/12/2026): o último movimento grava
+        // a direção do participante (sinal do deslocamento) — é ela que
+        // define as "costas" dele para o Assassino. Vale para personagem
+        // e inimigo (o defensor no PvE também tem direção). Movimento
+        // de 0 casas já retornou acima, sem gravar.
+        {
+          if (classAssassinRecordFacing(get().combatPassiveState, id, from, target)) {
+            set({ combatPassiveState: get().combatPassiveState });
+          }
+        }
 
         // Dançarino — Passo de Dança (11/12/2026): mover no turno marca a
         // flag `moved` — cada ataque feito depois disso recebe +2 AGI
@@ -3708,6 +3728,8 @@ export const usePlatis = create<AppState>()(
             if (c) startNotes.push(ch.name+": "+c);
             const e = classEspadachimCombatStart(passiveState, ch);
             if (e) startNotes.push(ch.name+": "+e);
+            const m = classMarioneteCombatStart(passiveState, ch, finalStats(ch).hp);
+            if (m) startNotes.push(ch.name+": "+m);
           }
           if (bufaoNote) startNotes.push(`${ch.name}: ${bufaoNote}`);
           if (ch.raceId === "orc") {
@@ -4149,13 +4171,57 @@ export const usePlatis = create<AppState>()(
         set({ combatPassiveState: st, combatLog: [{ id: uid("lg"), at: Date.now(), kind: "system" as const, text: ch.name+": Laço Bestial" }, ...s.combatLog].slice(0, 80) });
       },
 
-      setMarioneteLink: (characterId, linkedId) => {
+      // Mestre de Marionetes — Nova Marionete (12/12/2026): a Marionete
+      // tem HP próprio (¼ do HP máximo do Mestre) e já começa o combate
+      // ativa; este botão só cria outra depois que a atual cai (HP
+      // zerado) — apenas 1 ativa por vez. Criar outra descarta uma
+      // Sombraneco ainda pronta.
+      recreateMarionete: (characterId) => {
         const s = get();
         const ch = s.characters[characterId];
         if (!ch || ch.classId !== "mestre-de-marionetes") return;
         const st = { ...s.combatPassiveState, entries: s.combatPassiveState.entries.map((e) => ({ ...e, meta: { ...e.meta } })) };
-        classMarioneteSetLink(st, ch, linkedId);
-        set({ combatPassiveState: st, combatLog: [{ id: uid("lg"), at: Date.now(), kind: "system" as const, text: ch.name+": Fio vinculado" }, ...s.combatLog].slice(0, 80) });
+        const r = classMarioneteRecreate(st, ch, finalStats(ch).hp);
+        if (!r.ok) return;
+        set({ combatPassiveState: st, combatLog: [{ id: uid("lg"), at: Date.now(), kind: "system" as const, text: ch.name+": Nova Marionete criada (HP "+r.puppetMaxHp+")" }, ...s.combatLog].slice(0, 80) });
+      },
+
+      // Mestre de Marionetes — Marionete Sombraneco (11/12/2026): após
+      // perder a Marionete (HP dela zerado), o Mestre escolhe
+      // um inimigo e o imobiliza por 1 turno. Ação livre na vez dele
+      // (mesmo padrão da Descida Celestial — não gasta o ataque nem
+      // avança o turno), 1 uso por marionete perdida. Se a Imobilização
+      // não entrar (ex.: imunidade a debuff), a Sombraneco NÃO é gasta
+      // e pode ser tentada em outro alvo.
+      useSombraneco: (characterId, targetId) => {
+        const s = get();
+        if (!s.combatActive || s.combatMode !== "normal") return;
+        const ch = s.characters[characterId];
+        if (!ch || ch.classId !== "mestre-de-marionetes" || ch.current.hp <= 0) return;
+        if (s.attackerId !== characterId) return;
+        if (!classMarioneteSombranecoReady(s.combatPassiveState, characterId)) return;
+        const target = s.characters[targetId] ?? s.combatEnemies[targetId] ?? null;
+        if (!target || target.id === characterId || target.current.hp <= 0) return;
+        if (!s.combatParticipants.includes(targetId)) return;
+        const blocked = s.combatStatusEffects.some(
+          (effect) =>
+            effect.targetId === characterId && effect.stacks > 0 &&
+            ["stun", "freeze", "immobilize"].includes(effect.id),
+        );
+        if (blocked) return;
+        const applied = get().applyCombatStatusEffect("immobilize", targetId, { duration: 1, sourceId: characterId });
+        if (!applied) {
+          set({
+            combatLog: [{ id: uid("lg"), at: Date.now(), kind: "system" as const, text: `${ch.name}: Marionete Sombraneco não entrou em ${target.name} (alvo protegido) — a Sombraneco segue pronta.` }, ...s.combatLog].slice(0, 80),
+          });
+          return;
+        }
+        const st = { ...s.combatPassiveState, entries: s.combatPassiveState.entries.map((e) => ({ ...e, meta: { ...e.meta } })) };
+        classMarioneteConsumeSombraneco(st, characterId, targetId);
+        set({
+          combatPassiveState: st,
+          combatLog: [{ id: uid("lg"), at: Date.now(), kind: "system" as const, text: `${ch.name}: Marionete Sombraneco — ${target.name} imobilizado por 1 turno.` }, ...s.combatLog].slice(0, 80),
+        });
       },
 
       assimilateTarget: (doppelId, targetId) => {
@@ -5443,6 +5509,35 @@ export const usePlatis = create<AppState>()(
           const c = s.characters[pid];
           return Boolean(c && c.classId === "bardo" && c.current.hp > 0);
         }) ?? null;
+        // Assassino — Ponto Fraco (11/12/2026): posições atuais dos dois
+        // lados (a checagem de "pelas costas" lê a direção gravada do
+        // defensor no passiveState) e a Furtividade do atacante (hoje
+        // nenhum caminho concede o estado — o caminho fica ligado).
+        const assassinAtkPos = s.combatPositions[atk.id] ?? null;
+        const assassinDefPos = s.combatPositions[def.id] ?? null;
+        const assassinFromStealth =
+          "raceId" in atk && atk.classId === "assassino"
+            ? classAssassinIsStealth(s.combatPassiveState, atk.id)
+            : false;
+        // Domador — Laço Bestial (11/12/2026): "próximos" = até 3 casas
+        // (Manhattan) entre o Domador e a criatura vinculada, das
+        // posições atuais na arena. Sem posição de um dos dois, longe.
+        let domadorNearCreature = false;
+        if ("raceId" in atk && atk.classId === "domador") {
+          const bond = s.combatPassiveState.entries.find(
+            (e) =>
+              e.characterId === atk.id &&
+              e.id === "class:domador:laco" &&
+              e.active &&
+              typeof e.meta.creatureId === "string",
+          );
+          const cid = bond?.meta.creatureId;
+          const dpos = s.combatPositions[atk.id];
+          const cpos = typeof cid === "string" ? s.combatPositions[cid] : undefined;
+          domadorNearCreature = Boolean(
+            dpos && cpos && Math.abs(dpos.x - cpos.x) + Math.abs(dpos.y - cpos.y) <= 3,
+          );
+        }
         const res = "raceId" in atk && "raceId" in def
           ? resolveAttack({
               attacker: atk,
@@ -5453,12 +5548,20 @@ export const usePlatis = create<AppState>()(
               skill: skill && skill.status === "approved" ? skill : null,
               allyNearby,
               passiveState: s.combatPassiveState,
+              fromStealth: assassinFromStealth,
+              attackerPos: assassinAtkPos,
+              defenderPos: assassinDefPos,
+              domadorNearCreature,
             })
           : resolveEnemyAttack({
               attacker: atk,
               defender: def,
               kind,
               statusEffects: s.combatStatusEffects,
+              fromStealth: assassinFromStealth,
+              attackerPos: assassinAtkPos,
+              defenderPos: assassinDefPos,
+              domadorNearCreature,
               // Cryomante: as pilhas de Congelamento vivem no passiveState —
               // sem passar o estado da loja, o resolver criaria um vazio e
               // as pilhas seriam descartadas a cada ataque.
@@ -5469,6 +5572,21 @@ export const usePlatis = create<AppState>()(
             });
         if (res.passiveState) {
           set({ combatPassiveState: res.passiveState });
+        }
+
+        // Assassino — Ponto Fraco: atacar grava a direção do ATACANTE
+        // virado para o alvo (acerto ou erro — ele olhou para lá). É
+        // essa direção que define as costas dele quando for defendido.
+        // Vale para personagem e inimigo; sem posição dos dois lados,
+        // nada é gravado. O contra-ataque não passa por aqui
+        // (resolveCounter não grava direção — limite pré-existente).
+        if (
+          assassinAtkPos &&
+          assassinDefPos &&
+          (assassinAtkPos.x !== assassinDefPos.x || assassinAtkPos.y !== assassinDefPos.y) &&
+          classAssassinRecordFacing(get().combatPassiveState, atk.id, assassinAtkPos, assassinDefPos)
+        ) {
+          set({ combatPassiveState: get().combatPassiveState });
         }
 
 
@@ -6096,17 +6214,83 @@ export const usePlatis = create<AppState>()(
                     }
                   }
                 }
-                if (pc.classId==="domador") {
+                if (pc.classId==="domador" && pid===def.id) {
+                  // Laço Bestial (11/12/2026): a criatura vinculada RECEBE
+                  // de verdade 20% do dano que o Domador sofreu — mesmo
+                  // padrão do Paladino acima (dano aplicado na criatura +
+                  // devolução da parcela ao Domador, limitada ao HP de
+                  // antes do golpe; o Domador fica com os outros 80%).
+                  // Antes era só log. Se a parcela derrubar a criatura, a
+                  // Fúria de Domador ativa (3 turnos) aqui mesmo.
                   const sh = classDomadorShareDamage(st, pid, dealt);
                   if (sh.share>0 && sh.creatureId) {
-                    const cr = get().characters[sh.creatureId]||get().combatEnemies[sh.creatureId];
-                    // log only if creature exists
-                    res.log.push({id:uid("lg"),at:Date.now(),kind:"passive" as const,text:pc.name+" Laço: "+sh.share+" → vínculo"});
+                    const creatureCh = get().characters[sh.creatureId];
+                    const creatureEn = creatureCh ? null : get().combatEnemies[sh.creatureId];
+                    const creature = creatureCh ?? creatureEn;
+                    if (creature && creature.current.hp>0) {
+                      if (creatureCh) {
+                        const appliedCreature = applyDamage(creatureCh, sh.share, { paradoxo: ritaParadoxoOpts(get()) });
+                        get().patchCharacter(sh.creatureId, { current: appliedCreature.ch.current });
+                      } else if (creatureEn) {
+                        set({
+                          combatEnemies: {
+                            ...get().combatEnemies,
+                            [sh.creatureId]: { ...creatureEn, current: { ...creatureEn.current, hp: Math.max(0, creatureEn.current.hp - sh.share) } },
+                          },
+                        });
+                      }
+                      const domNow = get().characters[pid];
+                      if (domNow && domNow.current.hp>0) {
+                        const healedHp = Math.min(hpBefore, domNow.current.hp + sh.share);
+                        if (healedHp > domNow.current.hp) {
+                          get().patchCharacter(pid, { current: { ...domNow.current, hp: healedHp } });
+                        }
+                      }
+                      res.log.push({id:uid("lg"),at:Date.now(),kind:"passive" as const,text:pc.name+": Laço Bestial — "+creature.name+" assume "+sh.share+" de dano (20% do dano recebido)"});
+                      const creatureNow = get().characters[sh.creatureId] ?? get().combatEnemies[sh.creatureId];
+                      if (creatureNow && creatureNow.current.hp<=0) {
+                        const fury = classDomadorOnCreatureDefeated(st, pid);
+                        if (fury.activated) {
+                          set({ combatPassiveState: st });
+                          res.log.push({id:uid("lg"),at:Date.now(),kind:"passive" as const,text:pc.name+": "+(fury.note||"Fúria de Domador")+" — "+creature.name+" foi derrotada"});
+                        }
+                      }
+                    }
                   }
                 }
-                if (pc.classId==="mestre-de-marionetes" && pid===atk.id) {
-                  const sh = classMarioneteShareToLinked(st, pid, dealt);
-                  if (sh.share>0) res.log.push({id:uid("lg"),at:Date.now(),kind:"passive" as const,text:pc.name+" Fios: "+sh.share+" → alvo vinculado"});
+                if (pc.classId==="mestre-de-marionetes" && pid===def.id) {
+                  // Fios do Destino (12/12/2026, refinamento do Jota): a
+                  // Marionete tem HP próprio (¼ do HP máximo do Mestre) e
+                  // o dano DIVIDE — ¾ no Mestre, ¼ no HP da Marionete
+                  // (parcela devolvida ao Mestre, limitada ao HP de antes
+                  // do golpe; padrão Paladino/Domador). Substitui a
+                  // transferência de 20% ao alvo vinculado. Se a parcela
+                  // zerar o HP da Marionete, a Sombraneco desbloqueia
+                  // aqui mesmo; com a Marionete caída, sem divisão.
+                  if (!st.entries.some((e) => e.characterId === pid && e.id === "class:marionete:fio")) {
+                    // Combate que não semeou no início (ex.: world-boss):
+                    // a Marionete entra cheia no primeiro dano.
+                    classMarioneteCombatStart(st, pc, finalStats(pc).hp);
+                  }
+                  const sh = classMarioneteAbsorbDamage(st, pid, dealt);
+                  if (sh.share>0) {
+                    const masterNow = get().characters[pid];
+                    if (masterNow && masterNow.current.hp>0) {
+                      const healedHp = Math.min(hpBefore, masterNow.current.hp + sh.share);
+                      if (healedHp > masterNow.current.hp) {
+                        get().patchCharacter(pid, { current: { ...masterNow.current, hp: healedHp } });
+                      }
+                    }
+                    set({ combatPassiveState: st });
+                    res.log.push({id:uid("lg"),at:Date.now(),kind:"passive" as const,text:pc.name+": Fios do Destino — Marionete absorve "+sh.share+" de dano (¼) · HP da Marionete "+sh.puppetHp+"/"+sh.puppetMaxHp});
+                    if (sh.puppetLost) {
+                      const lost = classMarioneteOnPuppetLost(st, pid);
+                      if (lost.unlocked) {
+                        set({ combatPassiveState: st });
+                        res.log.push({id:uid("lg"),at:Date.now(),kind:"passive" as const,text:pc.name+": perdeu a Marionete — "+(lost.note||"Marionete Sombraneco desbloqueada")});
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -6648,6 +6832,24 @@ export const usePlatis = create<AppState>()(
                 if (r.marked && r.note) {
                   set({combatPassiveState:st,combatLog:[{id:uid("lg"),at:Date.now(),kind:"passive" as const,text:ronin.name+": "+r.note+" ("+atk.name+" derrubou "+defeatedCharacter.name+")"},...get().combatLog].slice(0,80)});
                 }
+              }
+            }
+            // Domador — Laço Bestial: a criatura vinculada foi derrotada
+            // PELO GOLPE (não pela parcela do Laço — essa é tratada no
+            // bloco de compartilhamento) → Fúria de Domador por 3 turnos
+            // (+3 ATK/+3 AGI). O vínculo termina: a Fúria substitui o
+            // Laço no mesmo registro (sem creatureId, sem compartilhar).
+            for (const pid of get().combatParticipants) {
+              if (pid === defeatedId) continue;
+              const domador = get().characters[pid];
+              if (!domador || domador.classId !== "domador" || domador.current.hp <= 0) continue;
+              const bond: PassiveRuntimeEntry | undefined = st.entries.find(
+                (e) => e.characterId === pid && e.id === "class:domador:laco",
+              );
+              if (!bond || bond.meta?.creatureId !== defeatedId) continue;
+              const fury = classDomadorOnCreatureDefeated(st, pid);
+              if (fury.activated) {
+                set({combatPassiveState:st,combatLog:[{id:uid("lg"),at:Date.now(),kind:"passive" as const,text:domador.name+": "+(fury.note||"Fúria de Domador")+" — "+def.name+" foi derrotada"},...get().combatLog].slice(0,80)});
               }
             }
             // Vingança cumprida: o derrotado era o responsável marcado

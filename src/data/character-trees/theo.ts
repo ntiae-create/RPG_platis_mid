@@ -121,7 +121,7 @@ export const THEO_TREE: CharacterTree = {
       id: "fios-destino",
       label: "Fios do Destino",
       description:
-        "Estágio 1 do ramo Mestre de Marionetes. Passiva de classe: a Marionete é sua principal arma. Pode criar um vínculo com um inimigo. 20% do dano causado ao Mestre é transferido ao alvo vinculado.",
+        "Estágio 1 do ramo Mestre de Marionetes. Passiva de classe: a Marionete é sua principal arma e tem HP próprio, igual a ¼ do HP máximo do Mestre. O dano sofrido pelo Mestre divide: ¾ nele e ¼ na Marionete.",
       kind: "skill",
       cost: 1,
       requires: ["origin"],

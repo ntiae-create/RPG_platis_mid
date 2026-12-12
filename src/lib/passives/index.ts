@@ -62,6 +62,10 @@ export {
 export {
   classBerserkAtkBonus,
   classAssassinDamageMult,
+  classAssassinRecordFacing,
+  classAssassinFacing,
+  classAssassinFromBehind,
+  classAssassinIsStealth,
   classFeiticeiroOnSkill,
   classFeiticeiroAtkMgcFromState,
   classMagoOnSkill,
@@ -156,13 +160,18 @@ export {
   classDomadorShareDamage,
   classDomadorSetBond,
   classDomadorStatMods,
+  classDomadorOnCreatureDefeated,
   classCronomanteTryRewind,
   classAlquimistaSombrioOnSkill,
   classAlquimistaSombrioProfanaMods,
   classAlquimistaSombrioOnPoison,
   classAlquimistaSombrioCorrosaoOnHit,
-  classMarioneteShareToLinked,
-  classMarioneteSetLink,
+  classMarioneteCombatStart,
+  classMarioneteAbsorbDamage,
+  classMarioneteRecreate,
+  classMarioneteOnPuppetLost,
+  classMarioneteSombranecoReady,
+  classMarioneteConsumeSombraneco,
   classArmadilheiroTrigger,
   classIlusionistaOnHit,
   classBufaoExtremistBonusDamage,
@@ -323,7 +332,46 @@ export function listPassiveVisuals(
         name: "Ponto Fraco",
         origin: "class",
         active: false,
-        detail: "ATIVA em furtividade/costas · +25% dano",
+        detail: "ATIVA pelas costas (casa oposta à direção do alvo) ou em Furtividade · +25% dano",
+      });
+    } else if (cls.id === "domador") {
+      const e = state.entries.find(
+        (x) => x.characterId === ch.id && x.id === "class:domador:laco",
+      );
+      const fury = Boolean(e?.active && e.meta?.fury);
+      const creatureId =
+        typeof e?.meta?.creatureId === "string" ? e.meta.creatureId : null;
+      visuals.push({
+        id: "class:domador:laco",
+        name: "Laço Bestial",
+        origin: "class",
+        active: Boolean(e?.active),
+        detail: fury
+          ? `ATIVA · Fúria de Domador (${e?.turnsRemaining ?? "?"} turnos) · +3 ATK/+3 AGI`
+          : creatureId
+            ? "ATIVA · criatura vinculada recebe 20% do dano; +2 AGI a até 3 casas dela"
+            : "Vincule 1 criatura aliada (botão Laço Bestial)",
+        turnsRemaining: e?.turnsRemaining ?? undefined,
+      });
+    } else if (cls.id === "mestre-de-marionetes") {
+      const e = state.entries.find(
+        (x) => x.characterId === ch.id && x.id === "class:marionete:fio",
+      );
+      const puppetHp =
+        typeof e?.meta?.puppetHp === "number" ? e.meta.puppetHp : null;
+      const puppetMaxHp =
+        typeof e?.meta?.puppetMaxHp === "number" ? e.meta.puppetMaxHp : null;
+      const sombraneco = Boolean(e?.meta?.sombraneco === true);
+      visuals.push({
+        id: "class:marionete:fio",
+        name: "Fios do Destino",
+        origin: "class",
+        active: Boolean(e?.active) || sombraneco,
+        detail: sombraneco
+          ? "ATIVA · Marionete Sombraneco pronta (imobilizar 1 inimigo por 1 turno)"
+          : puppetHp !== null && puppetHp > 0
+            ? `ATIVA · Marionete HP ${puppetHp}/${puppetMaxHp ?? puppetHp} · dano recebido divide ¾ Mestre / ¼ Marionete`
+            : "Marionete caída — crie outra (botão Nova Marionete)",
       });
     } else if (cls.id === "clerigo") {
       const e = state.entries.find(
