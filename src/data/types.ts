@@ -610,6 +610,15 @@ export type Character = {
 
   isMaster: boolean;
 
+  /**
+   * Carimbo da última alteração da ficha (ms). Usado na sincronização
+   * P2P para não deixar uma cópia antiga (ex.: ficha reenviada pelo
+   * player ao reconectar) sobrescrever uma alteração mais nova feita
+   * em outro aparelho (ex.: item entregue pelo mestre enquanto o
+   * player estava fora). Ausente em fichas antigas.
+   */
+  updatedAt?: number;
+
   /** ID da ficha original quando publicada como NPC. */
   npcSourceCharacterId?: string;
 

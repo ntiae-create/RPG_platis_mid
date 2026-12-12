@@ -286,9 +286,10 @@ export function NegotiationsPanel() {
                   onClick={() => {
                     const ok = acceptTradeProposal(t.id);
                     if (ok && typeof window !== "undefined") {
+                      const proposal = usePlatis.getState().trades.find((x) => x.id === t.id);
                       window.dispatchEvent(
                         new CustomEvent("platis-trade", {
-                          detail: { type: "trade-accept", tradeId: t.id, byCharacterId: selfId },
+                          detail: { type: "trade-accept", tradeId: t.id, byCharacterId: selfId, proposal },
                         }),
                       );
                     }
@@ -302,9 +303,10 @@ export function NegotiationsPanel() {
                   onClick={() => {
                     rejectTradeProposal(t.id);
                     if (typeof window !== "undefined") {
+                      const proposal = usePlatis.getState().trades.find((x) => x.id === t.id);
                       window.dispatchEvent(
                         new CustomEvent("platis-trade", {
-                          detail: { type: "trade-reject", tradeId: t.id, byCharacterId: selfId },
+                          detail: { type: "trade-reject", tradeId: t.id, byCharacterId: selfId, proposal },
                         }),
                       );
                     }
@@ -338,9 +340,10 @@ export function NegotiationsPanel() {
                 onClick={() => {
                   cancelTradeProposal(t.id);
                   if (typeof window !== "undefined") {
+                    const proposal = usePlatis.getState().trades.find((x) => x.id === t.id);
                     window.dispatchEvent(
                       new CustomEvent("platis-trade", {
-                        detail: { type: "trade-cancel", tradeId: t.id, byCharacterId: selfId },
+                        detail: { type: "trade-cancel", tradeId: t.id, byCharacterId: selfId, proposal },
                       }),
                     );
                   }

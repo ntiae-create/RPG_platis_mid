@@ -17,6 +17,7 @@ import { isAuthorizedCombatMove } from "@/lib/combat-arena";
 import type { Character } from "@/data/types";
 import { P2PRoom } from "@/lib/multiplayer";
 import type { SkillP2PMessage, CombatMoveP2PMessage } from "@/lib/multiplayer/skill-events";
+import type { TradeP2PMessage } from "@/lib/trade/types";
 import { Button } from "@/components/ui/button";
 
 export const Route = createFileRoute("/mesa")({ component: MesaPage });
@@ -80,6 +81,10 @@ function MesaPage() {
 
 function Mesa() {
   const p2pRef = useRef<P2PRoom | null>(null);
+  // Mensagens de negociação que não saíram (nenhum canal confiável
+  // aberto na hora). Ficam na fila e são reenviadas quando um peer
+  // fica pronto — entrega de item não pode sumir em silêncio.
+  const pendingTradeMessagesRef = useRef<TradeP2PMessage[]>([]);
   const [p2pConnected, setP2pConnected] = useState(false);
   const [p2pPeers, setP2pPeers] = useState<{ id: string; name: string; role: "mestre" | "jogador"; connectionState: string }[]>([]);
   const [remoteCharacters, setRemoteCharacters] = useState<Record<string, Character>>({});
@@ -130,6 +135,32 @@ function Mesa() {
             type: "combat-sync",
             snapshot: createCombatSyncSnapshot(),
           }, peerId);
+        }
+
+        // Negociações: reenvia o que ficou na fila e o estado das
+        // propostas deste aparelho (pendentes enviadas e aceites
+        // recebidos), para uma entrega feita com o outro lado fora
+        // chegar ao reconectar. Quem recebe ignora duplicados.
+        const queued = pendingTradeMessagesRef.current;
+        pendingTradeMessagesRef.current = queued.filter(
+          (message) => (p2pRef.current?.send(message, peerId) ?? 0) === 0,
+        );
+        const tradeState = usePlatis.getState();
+        for (const proposal of tradeState.trades) {
+          if (proposal.fromCharacterId === selfId && proposal.status === "pending") {
+            p2pRef.current?.send({ type: "trade-upsert", proposal }, peerId);
+          }
+          if (proposal.toCharacterId === selfId && proposal.status === "accepted") {
+            p2pRef.current?.send(
+              {
+                type: "trade-accept",
+                tradeId: proposal.id,
+                byCharacterId: proposal.toCharacterId,
+                proposal,
+              },
+              peerId,
+            );
+          }
         }
 
         const currentCharacter = selfId
@@ -263,6 +294,19 @@ function Mesa() {
           }
         }
 
+        // Negociações (presente/troca de itens) vindas de outro
+        // aparelho: proposta nova, aceite, recusa ou cancelamento.
+        if (
+          channel === "reliable" &&
+          typeof data === "object" &&
+          data !== null &&
+          "type" in data &&
+          typeof data.type === "string" &&
+          data.type.startsWith("trade-")
+        ) {
+          usePlatis.getState().receiveTradeMessage(data as TradeP2PMessage);
+        }
+
         if (channel === "reliable" && typeof data === "object" && data !== null && "type" in data) {
           const message = data as { type: string; quests?: import("@/lib/store").Quest[]; questId?: string; characterId?: string; accept?: boolean };
           if (message.type === "quests-sync" && role !== "mestre" && Array.isArray(message.quests)) {
@@ -296,16 +340,11 @@ function Mesa() {
           "character" in data
         ) {
           const message = data as { type: "character"; character: Character };
-          const existing = usePlatis.getState().characters[message.character.id];
 
-          if (existing) {
-            usePlatis.getState().patchCharacter(
-              message.character.id,
-              message.character,
-            );
-          } else {
-            usePlatis.getState().addCharacter(message.character, false);
-          }
+          // Cópia mais antiga que a local é recusada na loja: uma
+          // ficha reenviada ao reconectar não apaga alteração mais
+          // nova (ex.: item entregue pelo mestre).
+          usePlatis.getState().receiveRemoteCharacter(message.character);
 
           setRemoteCharacters((current) => ({
             ...current,
@@ -324,7 +363,7 @@ function Mesa() {
           const message = data as { type: string; character: Character };
           if (message.type === "character") {
             setRemoteCharacters((current) => ({ ...current, [from]: message.character }));
-          usePlatis.getState().addCharacter(message.character, false);
+            usePlatis.getState().receiveRemoteCharacter(message.character);
           }
         }
       },
@@ -366,6 +405,25 @@ function Mesa() {
         window.removeEventListener("platis-combat-move", handleCombatMove);
       };
     }, [role]);
+    useEffect(() => {
+      // Negociações (presente/troca): o painel dispara `platis-trade`
+      // e aqui a mensagem sai pelo canal confiável para os outros
+      // aparelhos. Sem este ouvinte a proposta nunca saía daqui e a
+      // entrega simplesmente não acontecia. Se nenhum canal estiver
+      // aberto, a mensagem fica na fila até um peer ficar pronto.
+      const handleTrade = (event: Event) => {
+        const customEvent = event as CustomEvent<TradeP2PMessage>;
+        const message = customEvent.detail;
+        if (!message || typeof message.type !== "string") return;
+        const sent = p2pRef.current?.send(message) ?? 0;
+        if (sent === 0) pendingTradeMessagesRef.current.push(message);
+      };
+
+      window.addEventListener("platis-trade", handleTrade);
+      return () => {
+        window.removeEventListener("platis-trade", handleTrade);
+      };
+    }, []);
     useEffect(() => {
       if (role !== "mestre") return;
 
@@ -454,12 +512,19 @@ function Mesa() {
 
       const serialized = JSON.stringify(snapshot);
       if (serialized === previous) return;
-      previous = serialized;
 
-      p2pRef.current?.send({
+      const sent = p2pRef.current?.send({
         type: "combat-sync",
         snapshot,
-      });
+      }) ?? 0;
+      // Só marca como enviado se saiu para alguém (ou se não há
+      // peer nenhum — ao conectar, o onPeerReady manda um snapshot
+      // novo). Canal fechado com peer presente: mantém o snapshot
+      // pendente para a próxima mudança tentar de novo, em vez de
+      // descartar a entrega em silêncio.
+      if (sent > 0 || (p2pRef.current?.peerList().length ?? 0) === 0) {
+        previous = serialized;
+      }
     };
 
     publishCombat(usePlatis.getState());
@@ -477,7 +542,10 @@ function Mesa() {
   useEffect(() => {
     if (role !== "mestre" || !ch || !p2pRef.current) return;
 
-    p2pRef.current.broadcast({
+    // Ficha inteira (inclui inventário) vai pelo canal confiável:
+    // no canal "state" (sem retransmissão) um pacote perdido fazia
+    // a entrega do mestre demorar ou nunca chegar.
+    p2pRef.current.send({
       type: "character",
       character: ch,
 
@@ -488,7 +556,7 @@ function Mesa() {
       const character = characters[slotId];
       if (!character) continue;
 
-      p2pRef.current.broadcast({
+      p2pRef.current.send({
         type: "character",
         character,
       });

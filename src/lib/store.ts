@@ -91,7 +91,7 @@ import {
 import { canUnlockTreeNode, getCharacterTree } from "@/data/character-trees";
 import { rollDie } from "@/lib/utils";
 import { parseSkillCommands, normalizeSkillPercent } from "./skill-command-runtime";
-import type { TradeProposal, TradeCurrencyOffer, TradeKind } from "./trade/types";
+import type { TradeProposal, TradeCurrencyOffer, TradeKind, TradeP2PMessage } from "./trade/types";
 import { applyTradeTransfer, buildOfferFromInventory, currencyTotal } from "./trade/engine";
 import {
   addStatusEffect,
@@ -654,6 +654,14 @@ type AppState = {
   removeCharacter: (characterId: string) => void;
   updateSelf: (patch: Partial<Character>) => void;
   patchCharacter: (id: string, patch: Partial<Character>) => void;
+  /**
+   * Aplica uma ficha recebida de outro aparelho (P2P). Recusa cópia
+   * mais antiga que a local (carimbo `updatedAt`) para uma ficha
+   * reenviada ao reconectar não apagar alteração mais nova — ex.:
+   * item entregue pelo mestre enquanto o player estava fora.
+   * Retorna se aplicou.
+   */
+  receiveRemoteCharacter: (ch: Character) => boolean;
   seedDemo: () => void;
   resetAll: () => void;
 
@@ -788,6 +796,13 @@ type AppState = {
   acceptTradeProposal: (tradeId: string) => boolean;
   rejectTradeProposal: (tradeId: string) => void;
   cancelTradeProposal: (tradeId: string) => void;
+  /**
+   * Aplica uma mensagem de negociação vinda de outro aparelho
+   * (proposta nova, aceite, recusa ou cancelamento). Cada aparelho
+   * aplica a transferência no máximo uma vez: proposta já em estado
+   * final não transfere de novo, então reenvios são inofensivos.
+   */
+  receiveTradeMessage: (message: TradeP2PMessage) => void;
   addShopListing: (item: InventoryItem) => void;
   removeShopListing: (itemId: string) => void;
   buyFromShop: (characterId: string, itemId: string) => boolean;
@@ -1766,7 +1781,12 @@ export const usePlatis = create<AppState>()(
 
   addCharacter: (ch, asSelf = true) => {
         const s = get();
-        const characters = { ...s.characters, [ch.id]: ch };
+        // Ficha sem carimbo (antiga ou recém-criada) ganha um agora;
+        // ficha recebida de outro aparelho mantém o carimbo de origem,
+        // para a comparação de versão continuar valendo.
+        const stamped: Character =
+          typeof ch.updatedAt === "number" ? ch : { ...ch, updatedAt: Date.now() };
+        const characters = { ...s.characters, [stamped.id]: stamped };
         const slots = [...s.slots];
         let masterId = s.masterId;
 
@@ -1872,7 +1892,15 @@ export const usePlatis = create<AppState>()(
             }
           }
         }
-        const next = { ...ch, ...safePatch };
+        // Toda alteração local carimba a ficha. Patch que já traz
+        // `updatedAt` (ficha inteira vinda de outro aparelho) mantém
+        // o carimbo de origem — senão cópia antiga pareceria nova.
+        const next = {
+          ...ch,
+          ...safePatch,
+          updatedAt:
+            typeof safePatch.updatedAt === "number" ? safePatch.updatedAt : Date.now(),
+        };
         const entities = get().entities.map((e) =>
           e.id === id
             ? {
@@ -1892,6 +1920,24 @@ export const usePlatis = create<AppState>()(
           ? { ...state.npcs, [id]: { ...next, isMaster: false, npcSourceCharacterId: id } }
           : state.npcs;
         set({ characters: { ...state.characters, [id]: next }, entities, npcs });
+      },
+
+      receiveRemoteCharacter: (ch) => {
+        const existing = get().characters[ch.id];
+        if (
+          existing &&
+          typeof existing.updatedAt === "number" &&
+          typeof ch.updatedAt === "number" &&
+          ch.updatedAt < existing.updatedAt
+        ) {
+          // Cópia mais antiga que a local: aplicar apagaria uma
+          // alteração mais nova (ex.: entrega do mestre feita
+          // enquanto o player estava desconectado).
+          return false;
+        }
+        if (existing) get().patchCharacter(ch.id, ch);
+        else get().addCharacter(ch, false);
+        return true;
       },
 
       seedDemo: () => {
@@ -9266,6 +9312,89 @@ export const usePlatis = create<AppState>()(
             trade.id === tradeId ? { ...trade, status: "cancelled", updatedAt: Date.now() } : trade
           ),
         }));
+      },
+
+      receiveTradeMessage: (message) => {
+        const upsert = (proposal: TradeProposal) => {
+          set((st) => {
+            const existing = st.trades.find((trade) => trade.id === proposal.id);
+            if (!existing) {
+              return { trades: [proposal, ...st.trades].slice(0, 100) };
+            }
+            // Estado final nunca volta para pendente, e versão mais
+            // antiga não sobrescreve a mais nova (reenvios e ordem
+            // trocada entre aparelhos são esperados).
+            if (existing.status !== "pending" && proposal.status === "pending") return {};
+            if (proposal.updatedAt < existing.updatedAt) return {};
+            return {
+              trades: st.trades.map((trade) =>
+                trade.id === proposal.id ? proposal : trade,
+              ),
+            };
+          });
+        };
+
+        if (message.type === "trade-upsert") {
+          upsert(message.proposal);
+          return;
+        }
+
+        const local = get().trades.find((trade) => trade.id === message.tradeId);
+        const proposal = local ?? message.proposal;
+        if (!proposal) return;
+
+        if (message.type === "trade-accept") {
+          if (message.byCharacterId !== proposal.toCharacterId) return;
+          // Já aplicada neste aparelho (quem aceitou aplica na hora;
+          // reenvio ao reconectar cai aqui): não transfere de novo.
+          if (local && local.status !== "pending") {
+            if (message.proposal) upsert(message.proposal);
+            return;
+          }
+          const from = get().characters[proposal.fromCharacterId];
+          const to = get().characters[proposal.toCharacterId];
+          if (!from || !to) {
+            // Sem as fichas neste aparelho ainda: guarda a proposta
+            // pendente; o aceite é reenviado ao reconectar.
+            upsert({ ...proposal, status: "pending" });
+            return;
+          }
+          // A proposta embutida no aceite já vem "accepted"; a
+          // transferência revalida como pendente neste aparelho.
+          const result = applyTradeTransfer(from, to, { ...proposal, status: "pending" });
+          if (!result.ok) {
+            upsert({
+              ...proposal,
+              status: "failed",
+              failReason: result.reason,
+              updatedAt: Date.now(),
+            });
+            return;
+          }
+          get().patchCharacter(result.from.id, {
+            inventory: result.from.inventory,
+            currency: result.from.currency,
+          });
+          get().patchCharacter(result.to.id, {
+            inventory: result.to.inventory,
+            currency: result.to.currency,
+          });
+          upsert({ ...proposal, status: "accepted", updatedAt: Date.now() });
+          return;
+        }
+
+        // Recusa só vale de quem receberia; cancelamento, de quem enviou.
+        const expectedBy =
+          message.type === "trade-reject"
+            ? proposal.toCharacterId
+            : proposal.fromCharacterId;
+        if (message.byCharacterId !== expectedBy) return;
+        if (local && local.status !== "pending") return;
+        upsert({
+          ...proposal,
+          status: message.type === "trade-reject" ? "rejected" : "cancelled",
+          updatedAt: message.proposal?.updatedAt ?? Date.now(),
+        });
       },
 
       addShopListing: (item) => {

@@ -35,8 +35,14 @@ export type TradeProposal = {
   failReason?: string;
 };
 
+/**
+ * Mensagens de negociação entre aparelhos (canal confiável do P2P).
+ * Aceite/recusa/cancelamento carregam a proposta junto: quem recebe
+ * pode não ter visto o `trade-upsert` ainda (caminhos de rede
+ * diferentes) e mesmo assim precisa aplicar o resultado uma vez.
+ */
 export type TradeP2PMessage =
   | { type: "trade-upsert"; proposal: TradeProposal }
-  | { type: "trade-accept"; tradeId: string; byCharacterId: string }
-  | { type: "trade-reject"; tradeId: string; byCharacterId: string }
-  | { type: "trade-cancel"; tradeId: string; byCharacterId: string };
+  | { type: "trade-accept"; tradeId: string; byCharacterId: string; proposal?: TradeProposal }
+  | { type: "trade-reject"; tradeId: string; byCharacterId: string; proposal?: TradeProposal }
+  | { type: "trade-cancel"; tradeId: string; byCharacterId: string; proposal?: TradeProposal };

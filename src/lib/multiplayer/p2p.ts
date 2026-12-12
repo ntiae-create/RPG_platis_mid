@@ -151,21 +151,40 @@ export class P2PRoom {
     }).catch(() => {});
   }
 
-  /** Send on the unreliable game-state channel (drops stale packets). */
-  broadcast(data: unknown): void {
+  /**
+   * Send on the unreliable game-state channel (drops stale packets).
+   * Returns how many peers it actually went out to — 0 means every
+   * channel was closed and the message was dropped, so callers that
+   * care about delivery can retry instead of assuming it arrived.
+   */
+  broadcast(data: unknown): number {
     const wire = JSON.stringify({ t: "d", d: data });
+    let sent = 0;
     for (const slot of this.peers.values()) {
-      if (slot.state?.readyState === "open") slot.state.send(wire);
+      if (slot.state?.readyState === "open") {
+        slot.state.send(wire);
+        sent += 1;
+      }
     }
+    return sent;
   }
 
-  /** Send reliably (ordered) to one peer, or to all when peerId is omitted. */
-  send(data: unknown, peerId?: string): void {
+  /**
+   * Send reliably (ordered) to one peer, or to all when peerId is
+   * omitted. Returns how many peers it actually went out to — 0
+   * means no reliable channel was open and nothing was delivered.
+   */
+  send(data: unknown, peerId?: string): number {
     const wire = JSON.stringify({ t: "d", d: data });
     const targets = peerId ? [this.peers.get(peerId)] : [...this.peers.values()];
+    let sent = 0;
     for (const slot of targets) {
-      if (slot?.reliable?.readyState === "open") slot.reliable.send(wire);
+      if (slot?.reliable?.readyState === "open") {
+        slot.reliable.send(wire);
+        sent += 1;
+      }
     }
+    return sent;
   }
 
   kick(peerId: string): void {
