@@ -202,6 +202,45 @@ function tieBreak(
   return "defender";
 }
 
+/**
+ * Confronto de acerto (decisão do Jota, 12/12/2026): ataque físico é
+ * ATK do atacante contra DEF do defensor; ataque mágico é ATK MGC
+ * contra RES. Cada lado soma o atributo ao seu D20 e o maior total
+ * acerta; total empatado cai no desempate por atributos acima.
+ * DEF/RES não reduzem o dano — são a defesa neste confronto (antes
+ * só entravam no desempate de D20 igual). Crítico (15–19 ×2, 20 ×3),
+ * contra-ataque (defensor ≥17 vencendo a rolagem) e penalidades de
+ * precisão (Cegueira/escondido, rolagem <12) continuam lendo a
+ * rolagem pura do D20, sem o atributo.
+ */
+function confrontation(
+  kind: CombatKind,
+  aStats: Stats,
+  dStats: Stats,
+  attackerRoll: number,
+  defenderRoll: number,
+  attackerName: string,
+  defenderName: string,
+): { hit: boolean; tied: boolean; logText: string } {
+  const atkStat = kind === "magical" ? aStats.atkMgc : aStats.atk;
+  const defStat = kind === "magical" ? dStats.res : dStats.def;
+  const attackerTotal = attackerRoll + atkStat;
+  const defenderTotal = defenderRoll + defStat;
+  const tied = attackerTotal === defenderTotal;
+  const hit = tied
+    ? tieBreak(kind, aStats, dStats) === "attacker"
+    : attackerTotal > defenderTotal;
+  const atkLabel = kind === "magical" ? "ATK MGC" : "ATK";
+  const defLabel = kind === "magical" ? "RES" : "DEF";
+  return {
+    hit,
+    tied,
+    logText:
+      `${attackerName} D20 = ${attackerRoll} + ${atkLabel} ${atkStat} = ${attackerTotal}` +
+      `  ·  ${defenderName} D20 = ${defenderRoll} + ${defLabel} ${defStat} = ${defenderTotal}`,
+  };
+}
+
 export function resolveEnemyAttack(opts: {
   attacker: Character | CombatEnemy;
   defender: Character | CombatEnemy;
@@ -235,7 +274,8 @@ export function resolveEnemyAttack(opts: {
   let aStats = applyCombatStatusStats(aBase, opts.attacker.id, opts.statusEffects);
   let dStats = applyCombatStatusStats(dBase, opts.defender.id, opts.statusEffects);
   // Guerreiro: +2 DEF da postura defensiva vale quando ele é atacado (o
-  // agregador de ataque só cobre o atacante; o DEF alimenta o desempate).
+  // agregador de ataque só cobre o atacante; o DEF entra no confronto
+  // contra o ATK — decisão do Jota, 12/12/2026).
   if ("raceId" in opts.defender) {
     dStats = applyStatMods(dStats, classDefenderStatMods(passiveState, opts.defender));
   }
@@ -291,12 +331,15 @@ export function resolveEnemyAttack(opts: {
     }
   }
 
-  logs.push(
-    log(
-      "roll",
-      `${opts.attacker.name} D20 = ${attackerRoll}  ·  ${opts.defender.name} D20 = ${defenderRoll}`,
-    ),
+  // Confronto de acerto: D20 + ATK contra D20 + DEF (físico) ou
+  // D20 + ATK MGC contra D20 + RES (mágico) — decisão do Jota,
+  // 12/12/2026. aStats/dStats já estão finais aqui (mods de classe
+  // acima incluídos); o espelho abaixo pode anular o ataque antes.
+  const conf = confrontation(
+    opts.kind, aStats, dStats, attackerRoll, defenderRoll,
+    opts.attacker.name, opts.defender.name,
   );
+  logs.push(log("roll", conf.logText));
 
 
   {
@@ -313,9 +356,9 @@ export function resolveEnemyAttack(opts: {
     }
   }
 
-  let hit = attackerRoll > defenderRoll;
-  if (attackerRoll === defenderRoll) {
-    hit = tieBreak(opts.kind, aStats, dStats) === "attacker";
+  let hit = conf.hit;
+  if (conf.tied) {
+    notes.push(`Empate resolvido por atributos → ${hit ? "acerto" : "erro"}`);
   }
   // Cegueira no atacante (inimigo ou personagem): falha de precisão
   const attackerBlind = (opts.statusEffects ?? []).some(
@@ -813,12 +856,16 @@ export function resolveAttack(opts: {
 
   const attackerRoll = opts.attackerRoll ?? rollDie(20);
   const defenderRoll = opts.defenderRoll ?? rollDie(20);
-  logs.push(
-    log(
-      "roll",
-      `${opts.attacker.name} D20 = ${attackerRoll}  ·  ${opts.defender.name} D20 = ${defenderRoll}`,
-    ),
+  // Confronto de acerto: D20 + ATK contra D20 + DEF (físico) ou
+  // D20 + ATK MGC contra D20 + RES (mágico) — decisão do Jota,
+  // 12/12/2026. aStats/dStats já estão finais aqui (mods de raça e
+  // classe acima incluídos); as esquivas de raça abaixo podem anular
+  // o ataque antes de o confronto valer.
+  const conf = confrontation(
+    opts.kind, aStats, dStats, attackerRoll, defenderRoll,
+    opts.attacker.name, opts.defender.name,
   );
+  logs.push(log("roll", conf.logText));
 
   if (raceAvoidAttack(opts.defender.raceId)) {
     notes.push("Travessura: ataque evitado");
@@ -880,7 +927,10 @@ export function resolveAttack(opts: {
     }
   }
 
-  let hit = attackerRoll > defenderRoll;
+  let hit = conf.hit;
+  if (conf.tied) {
+    notes.push(`Empate resolvido por atributos → ${hit ? "acerto" : "erro"}`);
+  }
   const attackerBlind = (opts.statusEffects ?? []).some(
     (effect) => effect.targetId === opts.attacker.id && effect.id === "blind" && effect.stacks > 0,
   );
@@ -891,15 +941,9 @@ export function resolveAttack(opts: {
     classArqueiroOnMiss(passiveState, opts.attacker);
   }
 
-  if (attackerRoll === defenderRoll) {
-    const who = tieBreak(opts.kind, aStats, dStats);
-    hit = who === "attacker";
-    notes.push(`Empate resolvido por atributos → ${hit ? "acerto" : "erro"}`);
-  }
-
   // Escondido não revelado — penalidade de precisão (Batedor, nº 21,
-  // 12/12/2026): mesmo gancho do PvE, depois do desempate para o
-  // empate não sobrescrever a falha. Rolagem < 12 falha (mesmo valor
+  // 12/12/2026): mesmo gancho do PvE, depois do confronto para o
+  // desempate não sobrescrever a falha. Rolagem < 12 falha (mesmo valor
   // da Cegueira); Batedor isento, revelado isento, Caçador com
   // Rastro ativo sobre o alvo isento.
   if (hit && combatHiddenPrecisionMisses(

@@ -206,7 +206,10 @@ describe("Oráculo — esquiva nos resolvers", () => {
   it("PvP: erro do inimigo não consome os stacks; outro atacante acerta normal", () => {
     Math.random = () => 0.5;
     const oraculo = char("ora-1", "oraculo");
-    const rival = char("riv-1", "guerreiro", 80, { atk: 20 });
+    // Confronto com DEF (12/12/2026): o rival erra de verdade —
+    // ATK 8 rolando 3 contra DEF 8 do Oráculo rolando 15 (11 × 23).
+    // Com ATK alocado +20 ele acertaria e a esquiva consumiria.
+    const rival = char("riv-1", "guerreiro", 80, { atk: 0 });
     const outro = char("out-1", "guerreiro", 80, { atk: 20 });
     const state = freshState(oraculo);
     stacksAgainst(state, oraculo, "riv-1", 3);

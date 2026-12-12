@@ -207,6 +207,10 @@ describe("Ronin — Vingança dos 47 nos resolvers (PvP e PvE)", () => {
   it("PvE: acerto em outro inimigo → sem +25%; erro não consome a marca", () => {
     Math.random = () => 0.5;
     const ronin = roninChar();
+    // Confronto com DEF (12/12/2026): com ATK alocado +20 o "erro"
+    // (3 contra 15, DEF 0) acertaria; sem o bônus, erra de verdade
+    // e o acerto no outro inimigo (12 contra 5) continua valendo.
+    ronin.allocated.atk = 0;
     const state = markedState("gob-1", ronin);
     const outro = resolveEnemyAttack({
       attacker: ronin, defender: enemyTarget("gob-2"), kind: "physical",

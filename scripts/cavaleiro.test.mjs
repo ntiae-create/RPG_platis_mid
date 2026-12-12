@@ -254,6 +254,9 @@ describe("Cavaleiro — resolvers (PvP e PvE)", () => {
     Math.random = () => 0.5;
     const state = { entries: [] };
     const cav = cavaleiroChar();
+    // Confronto com DEF (12/12/2026): com ATK alocado +20 o golpe
+    // acertaria mesmo rolando 2 contra DEF 0; sem o bônus, erra.
+    cav.allocated.atk = 0;
     classCavaleiroArmInvestida(state, cav);
     const res = resolveEnemyAttack({
       attacker: cav,

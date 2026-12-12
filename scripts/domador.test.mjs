@@ -302,7 +302,9 @@ describe("Domador — Laço/Fúria no PvE (resolveEnemyAttack, código real)", (
       attacker: enemyTarget("gob-9"),
       defender: domadorChar(),
       kind: "physical",
-      attackerRoll: 11,
+      // Confronto com DEF (12/12/2026): ATK 1 do inimigo contra
+      // DEF 8 do Domador — rolagem 14 acerta (15 × 13).
+      attackerRoll: 14,
       defenderRoll: 5,
       passiveState: st,
     });

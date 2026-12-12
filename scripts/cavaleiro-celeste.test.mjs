@@ -273,6 +273,9 @@ describe("Cavaleiro Celeste — resolvers (PvP e PvE)", () => {
   it("PvE: erro não consome a Descida nos resolvers", () => {
     Math.random = () => 0.5;
     const cel = celesteChar();
+    // Confronto com DEF (12/12/2026): com ATK alocado +20 o golpe
+    // acertaria mesmo rolando 2 contra DEF 0; sem o bônus, erra.
+    cel.allocated.atk = 0;
     const state = airborneState(cel);
     classCavaleiroCelesteArmDescida(state, cel);
     const res = resolveEnemyAttack({

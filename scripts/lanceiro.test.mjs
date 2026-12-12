@@ -245,6 +245,9 @@ describe("Lanceiro — resolvers (PvP e PvE)", () => {
   it("PvE: erro não consome o Domínio", () => {
     Math.random = () => 0.5;
     const lan = lanceiroChar();
+    // Confronto com DEF (12/12/2026): com ATK alocado +20 o golpe
+    // acertaria mesmo rolando 2 contra DEF 0; sem o bônus, erra.
+    lan.allocated.atk = 0;
     const state = { entries: [] };
     armByEntering(state, lan);
     const res = resolveEnemyAttack({

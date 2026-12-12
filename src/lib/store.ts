@@ -3990,21 +3990,6 @@ export const usePlatis = create<AppState>()(
               bossLevel.stats.atkMgc * bossMagicMultiplier,
             );
 
-            const attackerRoll = rollDie(20);
-            const defenderRoll = rollDie(20);
-
-            let hit = attackerRoll > defenderRoll;
-
-            if (attackerRoll === defenderRoll) {
-              hit =
-                bossLevel.stats.agi > targetStats.agi ||
-                (bossLevel.stats.agi === targetStats.agi &&
-                  bossLevel.stats.int > targetStats.int);
-            }
-
-            const critical =
-              attackerRoll === 20 ? 3 : attackerRoll >= 15 ? 2 : 1;
-
             const usesMagicSkill =
               skillExecution?.skill.name === "Sombra Odiosa";
 
@@ -4016,13 +4001,39 @@ export const usePlatis = create<AppState>()(
               ? targetStats.res
               : targetStats.def;
 
+            const attackerRoll = rollDie(20);
+            const defenderRoll = rollDie(20);
+
+            // Confronto de acerto (decisão do Jota, 12/12/2026):
+            // físico é ATK contra DEF, mágico é ATK MGC contra RES —
+            // cada lado soma o atributo ao D20. DEF/RES não reduzem
+            // mais o dano aqui (antes subtraía metade da defesa);
+            // são a defesa no confronto, como no combate normal.
+            const attackerTotal = attackerRoll + attackPower;
+            const defenderTotal = defenderRoll + defensePower;
+
+            let hit = attackerTotal > defenderTotal;
+
+            if (attackerTotal === defenderTotal) {
+              hit =
+                bossLevel.stats.agi > targetStats.agi ||
+                (bossLevel.stats.agi === targetStats.agi &&
+                  bossLevel.stats.int > targetStats.int);
+            }
+
+            const critical =
+              attackerRoll === 20 ? 3 : attackerRoll >= 15 ? 2 : 1;
+
             const damage = hit
-              ? Math.max(
-                  1,
-                  rollDie(Math.max(1, attackPower)) -
-                    Math.floor(defensePower / 2),
-                ) * critical
+              ? Math.max(1, rollDie(Math.max(1, attackPower))) * critical
               : 0;
+
+            const confrontationText =
+              " (D20 " + attackerRoll + " + " +
+              (usesMagicSkill ? "ATK MGC " : "ATK ") + attackPower +
+              " = " + attackerTotal + " contra D20 " + defenderRoll +
+              " + " + (usesMagicSkill ? "RES " : "DEF ") + defensePower +
+              " = " + defenderTotal + ")";
 
             if (triggeredExplosion) {
               const currentEffects =
@@ -4106,11 +4117,11 @@ export const usePlatis = create<AppState>()(
               kind: hit ? ("hit" as const) : ("miss" as const),
               text: skillExecution
                 ? hit
-                  ? `O World Boss usa ${skillExecution.skill.name} em ${target.name} e causa ${damage} de dano.`
-                  : `O World Boss usa ${skillExecution.skill.name}, mas erra ${target.name}.`
+                  ? `O World Boss usa ${skillExecution.skill.name} em ${target.name} e causa ${damage} de dano.${confrontationText}`
+                  : `O World Boss usa ${skillExecution.skill.name}, mas erra ${target.name}.${confrontationText}`
                 : hit
-                  ? `O World Boss ataca ${target.name} e causa ${damage} de dano.`
-                  : `O World Boss erra o ataque contra ${target.name}.`,
+                  ? `O World Boss ataca ${target.name} e causa ${damage} de dano.${confrontationText}`
+                  : `O World Boss erra o ataque contra ${target.name}.${confrontationText}`,
             };
 
             set({
@@ -4213,9 +4224,17 @@ export const usePlatis = create<AppState>()(
         const attackerRoll = rollDie(20);
         const defenderRoll = rollDie(20);
 
-        let hit = attackerRoll > defenderRoll;
+        // Confronto de acerto (decisão do Jota, 12/12/2026): o
+        // ataque básico contra o Boss é físico — D20 + ATK do
+        // personagem contra D20 + DEF do Boss, como no combate
+        // normal. (Este caminho não tem ataque mágico; se um dia
+        // tiver, o par é ATK MGC contra RES.)
+        const attackerTotal = attackerRoll + stats.atk;
+        const defenderTotal = defenderRoll + bossLevel.stats.def;
 
-        if (attackerRoll === defenderRoll) {
+        let hit = attackerTotal > defenderTotal;
+
+        if (attackerTotal === defenderTotal) {
           if (stats.agi !== bossLevel.stats.agi) {
             hit = stats.agi > bossLevel.stats.agi;
           } else {
@@ -4257,8 +4276,8 @@ export const usePlatis = create<AppState>()(
           at: Date.now(),
           kind: hit ? ("hit" as const) : ("miss" as const),
           text: hit
-            ? character.name + " acerta o World Boss por " + damage + " de dano" + shieldNote + "."
-            : character.name + " erra o ataque contra o World Boss.",
+            ? character.name + " acerta o World Boss por " + damage + " de dano" + shieldNote + ". (D20 " + attackerRoll + " + ATK " + stats.atk + " = " + attackerTotal + " contra D20 " + defenderRoll + " + DEF " + bossLevel.stats.def + " = " + defenderTotal + ")"
+            : character.name + " erra o ataque contra o World Boss. (D20 " + attackerRoll + " + ATK " + stats.atk + " = " + attackerTotal + " contra D20 " + defenderRoll + " + DEF " + bossLevel.stats.def + " = " + defenderTotal + ")",
         };
 
         set({
