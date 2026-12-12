@@ -3,7 +3,8 @@
  * Fios do Destino (segundo HP da Marionete) + Marionete Sombraneco.
  *
  * Decisões do Jota (12/12/2026):
- * - A Marionete tem HP próprio = ¼ do HP máximo do Mestre e começa o
+ * - A Marionete tem HP próprio POR RANK (o mestre decide o rank; HP
+ *   base = % do HP máximo do Mestre, ceil; padrão D = 20%) e começa o
  *   combate cheia (semeada no início do combate).
  * - O dano sofrido pelo Mestre DIVIDE: ¾ nele, ¼ no HP da Marionete
  *   (parcela floor(¼) devolvida ao Mestre, padrão Paladino/Domador).
@@ -96,8 +97,9 @@ function puppetHp(mestreId: string): number {
   return typeof v === "number" ? v : 0;
 }
 
+/** HP máximo esperado no rank padrão D (20% do HP máximo, ceil). */
 function puppetMaxHp(mestreId: string): number {
-  return Math.max(1, Math.floor(finalStats(api().characters[mestreId]).hp / 4));
+  return Math.max(1, Math.ceil((finalStats(api().characters[mestreId]).hp * 20) / 100));
 }
 
 function logText(): string {
@@ -142,13 +144,14 @@ function untilPuppetLost(mestreId: string): void {
   );
 }
 
-test("Fios: Marionete começa cheia com ¼ do HP máximo e o dano divide ¾/¼ (loja, PvE)", () => {
+test("Fios: Marionete começa cheia no rank padrão D (20% do HP máximo) e o dano divide ¾/¼ (loja, PvE)", () => {
   fresh();
   const mestre = addMestre();
   const enemy = addEnemy("Inimigo");
   api().startCombat();
 
-  // Semeada no início do combate, cheia: ¼ do HP máximo do Mestre.
+  // Semeada no início do combate, cheia: rank D, 20% do HP máximo.
+  assert.equal(fioEntry(mestre)?.meta.rank, "D");
   assert.equal(fioEntry(mestre)?.meta.puppetMaxHp, puppetMaxHp(mestre));
   assert.equal(puppetHp(mestre), puppetMaxHp(mestre));
 
@@ -162,7 +165,7 @@ test("Fios: Marionete começa cheia com ¼ do HP máximo e o dano divide ¾/¼ (
   const dealt = masterLoss + puppetLoss;
   assert.ok(puppetLoss > 0, "a Marionete precisava absorver a parcela");
   assert.equal(puppetLoss, Math.floor(dealt / 4), "parcela = ¼ do dano (Mestre fica com ¾)");
-  assert.match(logText(), /Fios do Destino — Marionete absorve \d+ de dano \(¼\) · HP da Marionete \d+\/\d+/);
+  assert.match(logText(), /Fios do Destino — Marionete rank D absorve \d+ de dano \(¼\) · HP da Marionete \d+\/\d+/);
   // Sem transferência: ninguém mais perde HP pela divisão.
   assert.equal(api().combatEnemies[enemy].current.hp, enemyBefore);
   assert.ok(!logText().includes("20% transferido"));
@@ -241,13 +244,37 @@ test("Nova Marionete: só depois de perder a atual; volta cheia e divide de novo
   api().recreateMarionete(mestre);
   assert.equal(puppetHp(mestre), puppetMaxHp(mestre));
   assert.equal(classMarioneteSombranecoReady(api().combatPassiveState, mestre), false);
-  assert.match(logText(), /Nova Marionete criada \(HP \d+\)/);
+  assert.match(logText(), /Nova Marionete criada \(rank D · HP \d+\)/);
 
   // E a nova Marionete volta a absorver ¼ do dano.
   healMaster(mestre);
   const before2 = api().characters[mestre].current.hp;
   untilMasterHpDrops(mestre, before2);
   assert.ok(puppetHp(mestre) < puppetMaxHp(mestre));
+});
+
+test("Rank: com ela cheia o mestre define o rank; danificada, não troca (loja)", () => {
+  fresh();
+  const mestre = addMestre();
+  addEnemy("Inimigo");
+  api().startCombat();
+
+  // Cheia (rank D semeado): definir EX troca o HP base para 150%.
+  api().recreateMarionete(mestre, "EX");
+  const exMax = Math.ceil((finalStats(api().characters[mestre]).hp * 150) / 100);
+  assert.equal(fioEntry(mestre)?.meta.rank, "EX");
+  assert.equal(fioEntry(mestre)?.meta.puppetMaxHp, exMax);
+  assert.equal(puppetHp(mestre), exMax);
+  assert.match(logText(), /Nova Marionete criada \(rank EX · HP \d+\)/);
+
+  // Danificada: trocar o rank não cura nem muda o HP.
+  const masterBefore = api().characters[mestre].current.hp;
+  untilMasterHpDrops(mestre, masterBefore);
+  const partial = puppetHp(mestre);
+  assert.ok(partial < exMax);
+  api().recreateMarionete(mestre, "LR");
+  assert.equal(fioEntry(mestre)?.meta.rank, "EX");
+  assert.equal(puppetHp(mestre), partial);
 });
 
 test("Sombraneco: imobiliza o inimigo escolhido por 1 turno, ação livre, 1 uso (loja, PvE)", () => {

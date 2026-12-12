@@ -1,21 +1,22 @@
 /**
- * Testes da LIGAÇÃO do Domador na loja (store.ts) — Laço Bestial
- * (11/12/2026, proposta nº 10 da Parte 2).
+ * Testes da LIGAÇÃO do Domador na loja (store.ts) — Laço Bestial por
+ * rank (12/12/2026).
  *
- * Decisões registradas na proposta — o Jota ainda não respondeu:
- * - A criatura vinculada é um aliado na arena e RECEBE de verdade 20%
- *   do dano sofrido pelo Domador (ele fica com 80% — mesmo padrão do
- *   Paladino: dano aplicado na criatura + devolução da parcela ao
- *   Domador). Antes era só log.
- * - "Próximos" para o +2 AGI = até 3 casas (Manhattan) da criatura
- *   (coberto no resolver, scripts/domador.test.mjs).
- * - Criatura derrotada (pelo golpe ou pela parcela do Laço) → Fúria
- *   de Domador por 3 turnos (+3 ATK/+3 AGI) e o vínculo termina.
+ * Decisões do Jota (12/12/2026):
+ * - A fera tem HP PRÓPRIO por rank, como a marionete: o mestre decide
+ *   o rank ao vincular (padrão D) e o HP base é a % do HP máximo do
+ *   Domador, sempre arredondando pra cima (ceil). Tabela: E 10%,
+ *   D 20%, C 30%, B 40%, A 50%, SR 60%, SSR 80%, UR 90%, LR 100%,
+ *   EX 150%.
+ * - Os 20% de dano compartilhado saem do HP da fera (parcela
+ *   floor(20%) devolvida ao Domador — ele fica com 80%).
+ * - Enquanto a fera estiver viva, +2 AGI (sem distância).
+ * - HP da fera zerado → Fúria de Domador por 3 turnos (+3 ATK/+3 AGI).
+ *   Vincular outra fera só depois que a atual cai (volta cheia no
+ *   rank escolhido; descarta uma Fúria ainda ativa).
  *
- * O inimigo ataca sozinho o primeiro sobrevivente ADICIONADO (ordem de
- * inserção em Object.values) — a ordem de adição decide quem ele mira:
- * Domador primeiro = mira o Domador (teste do compartilhamento);
- * criatura primeiro = mira a criatura (teste da Fúria pelo golpe).
+ * O inimigo ataca sozinho o primeiro sobrevivente ADICIONADO — o
+ * Domador é adicionado primeiro para ser o alvo dele.
  *
  * Roda com `node --test` no ambiente isolado, mesmo padrão dos testes
  * do Clérigo e do Ronin. D20s determinísticos (11; empate resolvido
@@ -55,17 +56,17 @@ function addDomador(name = "Domador"): string {
   return ch.id;
 }
 
-function addCreature(name = "Criatura"): string {
+function addAtacante(name = "Atacante"): string {
   const ch = createCharacter({
     name,
-    gender: "feminino",
+    gender: "masculino",
     raceId: "humano",
     classId: "guerreiro",
     affinityId: "fogo",
   });
   api().addCharacter({
     ...ch,
-    allocated: { ...ch.allocated, hp: 300, agi: 10 },
+    allocated: { ...ch.allocated, hp: 100, agi: 20, atk: 60 },
   });
   const t = api().characters[ch.id];
   api().patchCharacter(ch.id, { current: { ...t.current, hp: finalStats(t).hp } });
@@ -91,8 +92,23 @@ function lacoEntry(domadorId: string) {
   );
 }
 
+function beastHp(domadorId: string): number {
+  const v = lacoEntry(domadorId)?.meta.beastHp;
+  return typeof v === "number" ? v : 0;
+}
+
+function beastMaxHp(domadorId: string, pct: number): number {
+  return Math.max(1, Math.ceil((finalStats(api().characters[domadorId]).hp * pct) / 100));
+}
+
 function logText(): string {
   return api().combatLog.map((l) => l.text).join("\n");
+}
+
+function advanceTo(id: string): void {
+  let guard = 0;
+  while (api().attackerId !== id && guard++ < 20) api().nextTurn();
+  assert.equal(api().attackerId, id);
 }
 
 /** Avança turnos até o HP do alvo cair (o inimigo age sozinho no nextTurn). */
@@ -102,83 +118,118 @@ function untilHpDrops(id: string, before: number): void {
   assert.ok(api().characters[id].current.hp < before, "o HP precisava cair");
 }
 
-test("Laço: a criatura recebe de verdade 20% do dano do Domador (loja, PvE)", () => {
+function healDomador(domadorId: string): void {
+  const ch = api().characters[domadorId];
+  api().patchCharacter(domadorId, {
+    current: { ...ch.current, hp: finalStats(ch).hp },
+  });
+}
+
+/** Inimigo bate no Domador (curando ele entre golpes) até a Fúria ativar. */
+function untilFury(domadorId: string): void {
+  let guard = 0;
+  while (lacoEntry(domadorId)?.meta?.fury !== true && guard++ < 40) {
+    healDomador(domadorId);
+    untilHpDrops(domadorId, api().characters[domadorId].current.hp);
+  }
+  assert.equal(lacoEntry(domadorId)?.meta?.fury, true, "a Fúria precisava ativar");
+}
+
+test("Laço: fera rank B nasce com 40% do HP máximo (ceil) e assume 20% do dano (loja, PvE)", () => {
   fresh();
   const domador = addDomador();
-  const creature = addCreature();
-  const enemy = addEnemy();
+  addEnemy();
   api().startCombat();
-  api().setDomadorBond(domador, creature);
-  assert.equal(lacoEntry(domador)?.meta.creatureId, creature);
+  api().setDomadorBond(domador, "B");
+  assert.equal(lacoEntry(domador)?.meta.rank, "B");
+  assert.equal(lacoEntry(domador)?.meta.beastMaxHp, beastMaxHp(domador, 40));
+  assert.equal(beastHp(domador), beastMaxHp(domador, 40));
+  assert.match(logText(), /Laço Bestial — fera rank B vinculada \(HP \d+\)/);
 
   const domBefore = api().characters[domador].current.hp;
-  const creatureBefore = api().characters[creature].current.hp;
+  const beastBefore = beastHp(domador);
   untilHpDrops(domador, domBefore);
 
   const domLoss = domBefore - api().characters[domador].current.hp;
-  const creatureLoss = creatureBefore - api().characters[creature].current.hp;
-  const dealt = domLoss + creatureLoss;
-  assert.ok(creatureLoss > 0, "a criatura precisava receber a parcela");
-  assert.equal(creatureLoss, Math.floor(dealt * 0.2), "parcela = 20% do dano sofrido");
-  assert.match(logText(), /Laço Bestial — Criatura assume \d+ de dano/);
-  void enemy;
+  const beastLoss = beastBefore - beastHp(domador);
+  const dealt = domLoss + beastLoss;
+  assert.ok(beastLoss > 0, "a fera precisava assumir a parcela");
+  assert.equal(beastLoss, Math.floor(dealt * 0.2), "parcela = 20% do dano sofrido");
+  assert.match(logText(), /Laço Bestial — fera rank B assume \d+ de dano \(20% do dano recebido\) · HP da fera \d+\/\d+/);
 });
 
-test("Laço: sem vínculo, a criatura não recebe nada (loja, PvE)", () => {
+test("Laço: sem rank escolhido, padrão D (20%); sem vínculo, nada é compartilhado (loja, PvE)", () => {
   fresh();
   const domador = addDomador();
-  const creature = addCreature();
   addEnemy();
   api().startCombat();
 
   const domBefore = api().characters[domador].current.hp;
-  const creatureBefore = api().characters[creature].current.hp;
   untilHpDrops(domador, domBefore);
-
-  assert.equal(api().characters[creature].current.hp, creatureBefore);
+  assert.equal(lacoEntry(domador), undefined);
   assert.ok(!logText().includes("Laço Bestial"));
+
+  api().setDomadorBond(domador);
+  assert.equal(lacoEntry(domador)?.meta.rank, "D");
+  assert.equal(lacoEntry(domador)?.meta.beastMaxHp, beastMaxHp(domador, 20));
 });
 
-test("Fúria: criatura derrotada pelo golpe ativa a Fúria e encerra o vínculo (loja, PvE)", () => {
+test("Laço: compartilhamento também no PvP (personagem atacando o Domador)", () => {
   fresh();
-  // Criatura adicionada PRIMEIRO: o inimigo mira nela (primeiro sobrevivente).
-  const creature = addCreature();
+  const domador = addDomador();
+  const atacante = addAtacante();
+  api().startCombat();
+  api().setDomadorBond(domador, "A");
+
+  advanceTo(atacante);
+  const domBefore = api().characters[domador].current.hp;
+  const beastBefore = beastHp(domador);
+  api().selectFighter("defender", domador);
+  api().rollCombat("physical");
+
+  const domLoss = domBefore - api().characters[domador].current.hp;
+  const beastLoss = beastBefore - beastHp(domador);
+  assert.ok(domLoss > 0, "o golpe precisava acertar o Domador");
+  assert.ok(beastLoss > 0, "a fera precisava assumir a parcela");
+  assert.equal(beastLoss, Math.floor((domLoss + beastLoss) * 0.2));
+});
+
+test("Fúria: HP da fera zerado pela parcela ativa a Fúria (loja, PvE)", () => {
+  fresh();
   const domador = addDomador();
   addEnemy();
   api().startCombat();
-  api().setDomadorBond(domador, creature);
-  // Criatura frágil para cair num golpe só.
-  const c = api().characters[creature];
-  api().patchCharacter(creature, { current: { ...c.current, hp: 5 } });
+  api().setDomadorBond(domador, "E"); // fera frágil: 10% do HP máximo
 
-  untilHpDrops(creature, 5);
-  assert.equal(api().characters[creature].current.hp, 0);
-
+  untilFury(domador);
   const e = lacoEntry(domador);
-  assert.equal(e?.meta?.fury, true);
-  assert.equal(e?.meta?.creatureId, undefined);
+  assert.equal(e?.meta?.beastHp, 0);
   assert.equal(e?.active, true);
   assert.ok((e?.turnsRemaining ?? 0) >= 2 && (e?.turnsRemaining ?? 99) <= 3);
   assert.match(logText(), /Fúria de Domador/);
 });
 
-test("Fúria: criatura derrotada pela parcela do Laço ativa a Fúria (loja, PvE)", () => {
+test("Nova fera: só depois que a atual cai; volta cheia no rank escolhido e descarta a Fúria (loja)", () => {
   fresh();
   const domador = addDomador();
-  const creature = addCreature();
   addEnemy();
   api().startCombat();
-  api().setDomadorBond(domador, creature);
-  const c = api().characters[creature];
-  api().patchCharacter(creature, { current: { ...c.current, hp: 5 } });
+  api().setDomadorBond(domador, "E");
 
+  // Com a fera viva, vincular outra não faz nada (sem curar de graça).
   const domBefore = api().characters[domador].current.hp;
   untilHpDrops(domador, domBefore);
+  const partial = beastHp(domador);
+  assert.ok(partial < beastMaxHp(domador, 10));
+  api().setDomadorBond(domador, "EX");
+  assert.equal(beastHp(domador), partial);
+  assert.equal(lacoEntry(domador)?.meta.rank, "E");
 
-  // A parcela (20% de ~26-28 de dano) derruba a criatura de 5 HP.
-  assert.equal(api().characters[creature].current.hp, 0);
-  const e = lacoEntry(domador);
-  assert.equal(e?.meta?.fury, true);
-  assert.equal(e?.meta?.creatureId, undefined);
-  assert.match(logText(), /Fúria de Domador/);
+  // Depois da queda: vincula outra cheia no rank escolhido.
+  untilFury(domador);
+  api().setDomadorBond(domador, "EX");
+  assert.equal(lacoEntry(domador)?.meta.rank, "EX");
+  assert.equal(beastHp(domador), beastMaxHp(domador, 150));
+  assert.equal(lacoEntry(domador)?.meta.fury, undefined);
+  assert.match(logText(), /fera rank EX vinculada/);
 });

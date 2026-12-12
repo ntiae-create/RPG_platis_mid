@@ -201,8 +201,6 @@ export function resolveEnemyAttack(opts: {
   attackerPos?: { x: number; y: number } | null;
   defenderPos?: { x: number; y: number } | null;
   fromBehind?: boolean;
-  /** Domador — Laço Bestial (PvE): mesma flag do PvP (até 3 casas da criatura). */
-  domadorNearCreature?: boolean;
 }): CombatResolution {
   const passiveState = opts.passiveState ?? emptyPassiveState();
 
@@ -234,15 +232,15 @@ export function resolveEnemyAttack(opts: {
     }
   }
 
-  // Domador — Laço Bestial (PvE): +2 AGI perto da criatura vinculada
-  // (até 3 casas — a loja calcula) e Fúria +3 ATK/+3 AGI. Mesmo padrão
-  // dos ganchos acima (o agregador não roda neste resolver). Só vale
-  // para atacante personagem ("raceId").
+  // Domador — Laço Bestial (PvE): +2 AGI enquanto a fera (HP próprio
+  // por rank) estiver viva e Fúria +3 ATK/+3 AGI. Mesmo padrão dos
+  // ganchos acima (o agregador não roda neste resolver). Só vale para
+  // atacante personagem ("raceId").
   if ("raceId" in opts.attacker) {
-    const domMods = classDomadorStatMods(passiveState, opts.attacker, Boolean(opts.domadorNearCreature));
+    const domMods = classDomadorStatMods(passiveState, opts.attacker);
     if (domMods.atk || domMods.agi) {
       aStats = applyStatMods(aStats, domMods);
-      notes.push(domMods.atk ? "Fúria de Domador: ATK +3 · AGI +3" : "Laço Bestial: AGI +2 (perto da criatura)");
+      notes.push(domMods.atk ? "Fúria de Domador: ATK +3 · AGI +3" : "Laço Bestial: AGI +2 (fera viva)");
     }
   }
 
@@ -606,12 +604,6 @@ export function resolveAttack(opts: {
   attackerPos?: { x: number; y: number } | null;
   defenderPos?: { x: number; y: number } | null;
   fromBehind?: boolean;
-  /**
-   * Domador — Laço Bestial (11/12/2026): o atacante Domador está a até
-   * 3 casas (Manhattan) da criatura vinculada? A loja calcula das
-   * posições; aqui só entra o +2 AGI de proximidade (ou a Fúria).
-   */
-  domadorNearCreature?: boolean;
   allyNearby?: boolean;
   naturalTerrain?: boolean;
   passiveState?: PassiveCombatState;
@@ -659,13 +651,13 @@ export function resolveAttack(opts: {
   aStats = applyStatMods(aStats, classDruidaStatMods(opts.attacker, Boolean(opts.naturalTerrain)));
   aStats = applyStatMods(aStats, classGladiadorStatMods(passiveState, opts.attacker));
   {
-    // Domador — Laço Bestial: +2 AGI perto da criatura vinculada (até
-    // 3 casas, Manhattan — a loja calcula e passa a flag); Fúria de
-    // Domador +3 ATK/+3 AGI por 3 turnos após a criatura cair.
-    const domMods = classDomadorStatMods(passiveState, opts.attacker, Boolean(opts.domadorNearCreature));
+    // Domador — Laço Bestial: +2 AGI enquanto a fera (HP próprio por
+    // rank) estiver viva; Fúria de Domador +3 ATK/+3 AGI por 3 turnos
+    // após a fera cair.
+    const domMods = classDomadorStatMods(passiveState, opts.attacker);
     if (domMods.atk || domMods.agi) {
       aStats = applyStatMods(aStats, domMods);
-      notes.push(domMods.atk ? "Fúria de Domador: ATK +3 · AGI +3" : "Laço Bestial: AGI +2 (perto da criatura)");
+      notes.push(domMods.atk ? "Fúria de Domador: ATK +3 · AGI +3" : "Laço Bestial: AGI +2 (fera viva)");
     }
   }
   if (classMods.atk) notes.push(`Classe: ATK +${classMods.atk}`);

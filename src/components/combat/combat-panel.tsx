@@ -8,7 +8,8 @@ import { BOSSES, WORLD_BOSS_DETAILS } from "@/data/world";
 import type { Character, CombatEnemy } from "@/data/types";
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { PassiveIndicators } from "./passive-indicators";
-import { listPassiveVisuals, combatIsHidden, classCacadorRastroReveals } from "@/lib/passives";
+import { listPassiveVisuals, combatIsHidden, classCacadorRastroReveals, COMPANION_RANKS } from "@/lib/passives";
+import type { CompanionRank } from "@/lib/passives";
 import { finalStats } from "@/lib/stats";
 import {
   RITA_SUMMON_MAX_PER_DAY,
@@ -321,6 +322,11 @@ export function CombatPanel() {
   const ritaButton = ritaSummonButtonState(ritaSummonDay, ritaBattle, combatActive);
   // Motivo da última tentativa negada (a loja também registra no log).
   const [ritaSummonError, setRitaSummonError] = useState<string | null>(null);
+  // Ranks de fera/marionete (12/12/2026): o mestre escolhe o rank ao
+  // vincular a fera / criar a marionete (HP base = % do HP máximo do
+  // dono). Sem escolha, padrão D.
+  const [domadorRank, setDomadorRank] = useState<CompanionRank>("D");
+  const [marioneteRank, setMarioneteRank] = useState<CompanionRank>("D");
   useEffect(() => {
     setRitaSummonError(null);
   }, [combatActive]);
@@ -1015,31 +1021,80 @@ const nextTurn = usePlatis((s) => s.nextTurn);
                 Juramento (alvo)
               </Button>
             )}
-            {attacker && "classId" in attacker && attacker.classId === "domador" && defender && (
-              <Button size="sm" variant="secondary" type="button" onClick={() => setDomadorBond(attacker.id, defender.id)}>
-                Laço Bestial
-              </Button>
-            )}
-            {attacker && "classId" in attacker && attacker.classId === "mestre-de-marionetes" && defender && (() => {
+            {attacker && "classId" in attacker && attacker.classId === "domador" && (() => {
+              const laco = combatPassiveState.entries.find(
+                (e) => e.characterId === attacker.id && e.id === "class:domador:laco",
+              );
+              const beastHp = typeof laco?.meta?.beastHp === "number" ? laco.meta.beastHp : 0;
+              const beastMaxHp = typeof laco?.meta?.beastMaxHp === "number" ? laco.meta.beastMaxHp : 0;
+              const beastRank = typeof laco?.meta?.rank === "string" ? laco.meta.rank : "D";
+              const feraViva = Boolean(laco?.active) && beastHp > 0;
+              return (
+                <span className="inline-flex items-center gap-1">
+                  <select
+                    aria-label="Rank da fera"
+                    className="h-8 rounded-md border border-line bg-raised px-1 text-xs"
+                    value={domadorRank}
+                    disabled={!combatActive || feraViva}
+                    onChange={(event) => setDomadorRank(event.target.value as CompanionRank)}
+                  >
+                    {COMPANION_RANKS.map(({ rank, pct }) => (
+                      <option key={rank} value={rank}>{rank} · {pct}%</option>
+                    ))}
+                  </select>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    type="button"
+                    disabled={!combatActive || feraViva}
+                    title={feraViva
+                      ? `Fera rank ${beastRank} ativa (HP ${beastHp}/${beastMaxHp}) — assume 20% do dano; +2 AGI enquanto viva`
+                      : "O mestre vincula a fera no rank escolhido (HP base = % do HP máximo do Domador, arredondado pra cima)"}
+                    onClick={() => setDomadorBond(attacker.id, domadorRank)}
+                  >
+                    Laço Bestial{feraViva ? ` (rank ${beastRank} · HP ${beastHp}/${beastMaxHp})` : ""}
+                  </Button>
+                </span>
+              );
+            })()}
+            {attacker && "classId" in attacker && attacker.classId === "mestre-de-marionetes" && (() => {
               const fio = combatPassiveState.entries.find(
                 (e) => e.characterId === attacker.id && e.id === "class:marionete:fio",
               );
               const puppetHp = typeof fio?.meta?.puppetHp === "number" ? fio.meta.puppetHp : 0;
               const puppetMaxHp = typeof fio?.meta?.puppetMaxHp === "number" ? fio.meta.puppetMaxHp : 0;
+              const puppetRank = typeof fio?.meta?.rank === "string" ? fio.meta.rank : "D";
               const marioneteAtiva = Boolean(fio?.active) && puppetHp > 0;
+              const marioneteCheia = marioneteAtiva && puppetHp >= puppetMaxHp;
+              const marioneteDanificada = marioneteAtiva && !marioneteCheia;
               return (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  type="button"
-                  disabled={!combatActive || marioneteAtiva}
-                  title={marioneteAtiva
-                    ? `Marionete ativa (HP ${puppetHp}/${puppetMaxHp}) — o dano recebido divide ¾ Mestre / ¼ Marionete`
-                    : "Cria uma nova Marionete com HP cheio (¼ do HP máximo do Mestre); descarta uma Sombraneco ainda pronta"}
-                  onClick={() => recreateMarionete(attacker.id)}
-                >
-                  Nova Marionete{marioneteAtiva ? ` (HP ${puppetHp}/${puppetMaxHp})` : ""}
-                </Button>
+                <span className="inline-flex items-center gap-1">
+                  <select
+                    aria-label="Rank da marionete"
+                    className="h-8 rounded-md border border-line bg-raised px-1 text-xs"
+                    value={marioneteRank}
+                    disabled={!combatActive || marioneteDanificada}
+                    onChange={(event) => setMarioneteRank(event.target.value as CompanionRank)}
+                  >
+                    {COMPANION_RANKS.map(({ rank, pct }) => (
+                      <option key={rank} value={rank}>{rank} · {pct}%</option>
+                    ))}
+                  </select>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    type="button"
+                    disabled={!combatActive || marioneteDanificada}
+                    title={marioneteDanificada
+                      ? `Marionete rank ${puppetRank} ativa (HP ${puppetHp}/${puppetMaxHp}) — o dano recebido divide ¾ Mestre / ¼ Marionete`
+                      : marioneteCheia
+                        ? "Define/troca o rank da Marionete cheia (HP base = % do HP máximo do Mestre, arredondado pra cima)"
+                        : "Cria uma nova Marionete cheia no rank escolhido; descarta uma Sombraneco ainda pronta"}
+                    onClick={() => recreateMarionete(attacker.id, marioneteRank)}
+                  >
+                    {marioneteCheia ? "Definir rank da Marionete" : "Nova Marionete"}{marioneteAtiva ? ` (rank ${puppetRank} · HP ${puppetHp}/${puppetMaxHp})` : ""}
+                  </Button>
+                </span>
               );
             })()}
             {attacker && "classId" in attacker && attacker.classId === "mestre-de-marionetes" && defender && (() => {

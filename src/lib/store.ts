@@ -589,8 +589,10 @@ type AppState = {
   /** Paradoxo Temporal da Rita: salva um aliado com 25% do HP (1x por batalha; o mestre aplica). */
   tryRitaParadoxo: (targetId: string) => void;
   setPaladinoOath: (characterId: string, allyId: string) => void;
-  setDomadorBond: (characterId: string, creatureId: string) => void;
-  recreateMarionete: (characterId: string) => void;
+  /** Laço Bestial: o mestre vincula a fera escolhendo o rank (HP base = % do HP máximo do Domador, ceil; padrão D). */
+  setDomadorBond: (characterId: string, rank?: string) => void;
+  /** Nova Marionete / definir rank (HP cheio): o mestre escolhe o rank (padrão D). */
+  recreateMarionete: (characterId: string, rank?: string) => void;
   assimilateTarget: (doppelId: string, targetId: string) => void;
   startWorldBossCombat: (bossId: string, level: number) => void;
   worldBossAttack: (characterId: string) => void;
@@ -4162,28 +4164,38 @@ export const usePlatis = create<AppState>()(
         });
       },
 
-      setDomadorBond: (characterId, creatureId) => {
+      // Domador — Laço Bestial por rank (12/12/2026): o mestre vincula
+      // a fera escolhendo o rank (HP base = % do HP máximo do Domador,
+      // ceil; sem escolha, padrão D). A fera tem HP próprio: os 20%
+      // compartilhados saem dele e o +2 AGI vale enquanto ela vive.
+      // Vincular outra só depois que a atual cai (volta cheia; descarta
+      // uma Fúria ainda ativa).
+      setDomadorBond: (characterId, rank) => {
         const s = get();
         const ch = s.characters[characterId];
         if (!ch || ch.classId !== "domador") return;
         const st = { ...s.combatPassiveState, entries: s.combatPassiveState.entries.map((e) => ({ ...e, meta: { ...e.meta } })) };
-        classDomadorSetBond(st, ch, creatureId);
-        set({ combatPassiveState: st, combatLog: [{ id: uid("lg"), at: Date.now(), kind: "system" as const, text: ch.name+": Laço Bestial" }, ...s.combatLog].slice(0, 80) });
+        const r = classDomadorSetBond(st, ch, finalStats(ch).hp, rank);
+        if (!r.ok) return;
+        set({ combatPassiveState: st, combatLog: [{ id: uid("lg"), at: Date.now(), kind: "system" as const, text: ch.name+": Laço Bestial — fera rank "+r.rank+" vinculada (HP "+r.beastMaxHp+")" }, ...s.combatLog].slice(0, 80) });
       },
 
-      // Mestre de Marionetes — Nova Marionete (12/12/2026): a Marionete
-      // tem HP próprio (¼ do HP máximo do Mestre) e já começa o combate
-      // ativa; este botão só cria outra depois que a atual cai (HP
-      // zerado) — apenas 1 ativa por vez. Criar outra descarta uma
-      // Sombraneco ainda pronta.
-      recreateMarionete: (characterId) => {
+      // Mestre de Marionetes — Nova Marionete por rank (12/12/2026): a
+      // Marionete tem HP próprio por rank (% do HP máximo do Mestre,
+      // ceil; semeada padrão D no início do combate) e já começa ativa.
+      // Com ela cheia, o botão define/troca o rank (é assim que o
+      // mestre entrega o rank da primeira); danificada, não recria;
+      // depois que cai, cria outra cheia com o rank escolhido —
+      // apenas 1 ativa por vez. Criar outra descarta uma Sombraneco
+      // ainda pronta.
+      recreateMarionete: (characterId, rank) => {
         const s = get();
         const ch = s.characters[characterId];
         if (!ch || ch.classId !== "mestre-de-marionetes") return;
         const st = { ...s.combatPassiveState, entries: s.combatPassiveState.entries.map((e) => ({ ...e, meta: { ...e.meta } })) };
-        const r = classMarioneteRecreate(st, ch, finalStats(ch).hp);
+        const r = classMarioneteRecreate(st, ch, finalStats(ch).hp, rank);
         if (!r.ok) return;
-        set({ combatPassiveState: st, combatLog: [{ id: uid("lg"), at: Date.now(), kind: "system" as const, text: ch.name+": Nova Marionete criada (HP "+r.puppetMaxHp+")" }, ...s.combatLog].slice(0, 80) });
+        set({ combatPassiveState: st, combatLog: [{ id: uid("lg"), at: Date.now(), kind: "system" as const, text: ch.name+": Nova Marionete criada (rank "+r.rank+" · HP "+r.puppetMaxHp+")" }, ...s.combatLog].slice(0, 80) });
       },
 
       // Mestre de Marionetes — Marionete Sombraneco (11/12/2026): após
@@ -5519,25 +5531,6 @@ export const usePlatis = create<AppState>()(
           "raceId" in atk && atk.classId === "assassino"
             ? classAssassinIsStealth(s.combatPassiveState, atk.id)
             : false;
-        // Domador — Laço Bestial (11/12/2026): "próximos" = até 3 casas
-        // (Manhattan) entre o Domador e a criatura vinculada, das
-        // posições atuais na arena. Sem posição de um dos dois, longe.
-        let domadorNearCreature = false;
-        if ("raceId" in atk && atk.classId === "domador") {
-          const bond = s.combatPassiveState.entries.find(
-            (e) =>
-              e.characterId === atk.id &&
-              e.id === "class:domador:laco" &&
-              e.active &&
-              typeof e.meta.creatureId === "string",
-          );
-          const cid = bond?.meta.creatureId;
-          const dpos = s.combatPositions[atk.id];
-          const cpos = typeof cid === "string" ? s.combatPositions[cid] : undefined;
-          domadorNearCreature = Boolean(
-            dpos && cpos && Math.abs(dpos.x - cpos.x) + Math.abs(dpos.y - cpos.y) <= 3,
-          );
-        }
         const res = "raceId" in atk && "raceId" in def
           ? resolveAttack({
               attacker: atk,
@@ -5551,7 +5544,6 @@ export const usePlatis = create<AppState>()(
               fromStealth: assassinFromStealth,
               attackerPos: assassinAtkPos,
               defenderPos: assassinDefPos,
-              domadorNearCreature,
             })
           : resolveEnemyAttack({
               attacker: atk,
@@ -5561,7 +5553,6 @@ export const usePlatis = create<AppState>()(
               fromStealth: assassinFromStealth,
               attackerPos: assassinAtkPos,
               defenderPos: assassinDefPos,
-              domadorNearCreature,
               // Cryomante: as pilhas de Congelamento vivem no passiveState —
               // sem passar o estado da loja, o resolver criaria um vazio e
               // as pilhas seriam descartadas a cada ataque.
@@ -6215,52 +6206,37 @@ export const usePlatis = create<AppState>()(
                   }
                 }
                 if (pc.classId==="domador" && pid===def.id) {
-                  // Laço Bestial (11/12/2026): a criatura vinculada RECEBE
-                  // de verdade 20% do dano que o Domador sofreu — mesmo
-                  // padrão do Paladino acima (dano aplicado na criatura +
-                  // devolução da parcela ao Domador, limitada ao HP de
-                  // antes do golpe; o Domador fica com os outros 80%).
-                  // Antes era só log. Se a parcela derrubar a criatura, a
-                  // Fúria de Domador ativa (3 turnos) aqui mesmo.
+                  // Laço Bestial por rank (12/12/2026): a fera tem HP
+                  // próprio (rank escolhido pelo mestre) e assume 20%
+                  // do dano que o Domador sofreu — a parcela sai do HP
+                  // dela e é devolvida ao Domador, limitada ao HP de
+                  // antes do golpe (ele fica com os outros 80%; padrão
+                  // Paladino/Marionete). Se a parcela zerar o HP da
+                  // fera, a Fúria de Domador ativa (3 turnos) aqui mesmo.
                   const sh = classDomadorShareDamage(st, pid, dealt);
-                  if (sh.share>0 && sh.creatureId) {
-                    const creatureCh = get().characters[sh.creatureId];
-                    const creatureEn = creatureCh ? null : get().combatEnemies[sh.creatureId];
-                    const creature = creatureCh ?? creatureEn;
-                    if (creature && creature.current.hp>0) {
-                      if (creatureCh) {
-                        const appliedCreature = applyDamage(creatureCh, sh.share, { paradoxo: ritaParadoxoOpts(get()) });
-                        get().patchCharacter(sh.creatureId, { current: appliedCreature.ch.current });
-                      } else if (creatureEn) {
-                        set({
-                          combatEnemies: {
-                            ...get().combatEnemies,
-                            [sh.creatureId]: { ...creatureEn, current: { ...creatureEn.current, hp: Math.max(0, creatureEn.current.hp - sh.share) } },
-                          },
-                        });
+                  if (sh.share>0) {
+                    const domNow = get().characters[pid];
+                    if (domNow && domNow.current.hp>0) {
+                      const healedHp = Math.min(hpBefore, domNow.current.hp + sh.share);
+                      if (healedHp > domNow.current.hp) {
+                        get().patchCharacter(pid, { current: { ...domNow.current, hp: healedHp } });
                       }
-                      const domNow = get().characters[pid];
-                      if (domNow && domNow.current.hp>0) {
-                        const healedHp = Math.min(hpBefore, domNow.current.hp + sh.share);
-                        if (healedHp > domNow.current.hp) {
-                          get().patchCharacter(pid, { current: { ...domNow.current, hp: healedHp } });
-                        }
-                      }
-                      res.log.push({id:uid("lg"),at:Date.now(),kind:"passive" as const,text:pc.name+": Laço Bestial — "+creature.name+" assume "+sh.share+" de dano (20% do dano recebido)"});
-                      const creatureNow = get().characters[sh.creatureId] ?? get().combatEnemies[sh.creatureId];
-                      if (creatureNow && creatureNow.current.hp<=0) {
-                        const fury = classDomadorOnCreatureDefeated(st, pid);
-                        if (fury.activated) {
-                          set({ combatPassiveState: st });
-                          res.log.push({id:uid("lg"),at:Date.now(),kind:"passive" as const,text:pc.name+": "+(fury.note||"Fúria de Domador")+" — "+creature.name+" foi derrotada"});
-                        }
+                    }
+                    set({ combatPassiveState: st });
+                    res.log.push({id:uid("lg"),at:Date.now(),kind:"passive" as const,text:pc.name+": Laço Bestial — fera rank "+sh.rank+" assume "+sh.share+" de dano (20% do dano recebido) · HP da fera "+sh.beastHp+"/"+sh.beastMaxHp});
+                    if (sh.beastLost) {
+                      const fury = classDomadorOnCreatureDefeated(st, pid);
+                      if (fury.activated) {
+                        set({ combatPassiveState: st });
+                        res.log.push({id:uid("lg"),at:Date.now(),kind:"passive" as const,text:pc.name+": "+(fury.note||"Fúria de Domador")+" — a fera foi derrotada"});
                       }
                     }
                   }
                 }
                 if (pc.classId==="mestre-de-marionetes" && pid===def.id) {
                   // Fios do Destino (12/12/2026, refinamento do Jota): a
-                  // Marionete tem HP próprio (¼ do HP máximo do Mestre) e
+                  // Marionete tem HP próprio por rank (% do HP máximo
+                  // do Mestre, ceil; padrão D) e
                   // o dano DIVIDE — ¾ no Mestre, ¼ no HP da Marionete
                   // (parcela devolvida ao Mestre, limitada ao HP de antes
                   // do golpe; padrão Paladino/Domador). Substitui a
@@ -6282,7 +6258,7 @@ export const usePlatis = create<AppState>()(
                       }
                     }
                     set({ combatPassiveState: st });
-                    res.log.push({id:uid("lg"),at:Date.now(),kind:"passive" as const,text:pc.name+": Fios do Destino — Marionete absorve "+sh.share+" de dano (¼) · HP da Marionete "+sh.puppetHp+"/"+sh.puppetMaxHp});
+                    res.log.push({id:uid("lg"),at:Date.now(),kind:"passive" as const,text:pc.name+": Fios do Destino — Marionete rank "+sh.rank+" absorve "+sh.share+" de dano (¼) · HP da Marionete "+sh.puppetHp+"/"+sh.puppetMaxHp});
                     if (sh.puppetLost) {
                       const lost = classMarioneteOnPuppetLost(st, pid);
                       if (lost.unlocked) {
@@ -6832,24 +6808,6 @@ export const usePlatis = create<AppState>()(
                 if (r.marked && r.note) {
                   set({combatPassiveState:st,combatLog:[{id:uid("lg"),at:Date.now(),kind:"passive" as const,text:ronin.name+": "+r.note+" ("+atk.name+" derrubou "+defeatedCharacter.name+")"},...get().combatLog].slice(0,80)});
                 }
-              }
-            }
-            // Domador — Laço Bestial: a criatura vinculada foi derrotada
-            // PELO GOLPE (não pela parcela do Laço — essa é tratada no
-            // bloco de compartilhamento) → Fúria de Domador por 3 turnos
-            // (+3 ATK/+3 AGI). O vínculo termina: a Fúria substitui o
-            // Laço no mesmo registro (sem creatureId, sem compartilhar).
-            for (const pid of get().combatParticipants) {
-              if (pid === defeatedId) continue;
-              const domador = get().characters[pid];
-              if (!domador || domador.classId !== "domador" || domador.current.hp <= 0) continue;
-              const bond: PassiveRuntimeEntry | undefined = st.entries.find(
-                (e) => e.characterId === pid && e.id === "class:domador:laco",
-              );
-              if (!bond || bond.meta?.creatureId !== defeatedId) continue;
-              const fury = classDomadorOnCreatureDefeated(st, pid);
-              if (fury.activated) {
-                set({combatPassiveState:st,combatLog:[{id:uid("lg"),at:Date.now(),kind:"passive" as const,text:domador.name+": "+(fury.note||"Fúria de Domador")+" — "+def.name+" foi derrotada"},...get().combatLog].slice(0,80)});
               }
             }
             // Vingança cumprida: o derrotado era o responsável marcado

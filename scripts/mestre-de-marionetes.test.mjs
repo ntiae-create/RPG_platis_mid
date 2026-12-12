@@ -6,8 +6,9 @@
  * passivas (src/lib/passives/race-rules.ts, via index).
  *
  * Decisões do Jota (12/12/2026):
- * - A Marionete tem um segundo HP próprio, com máximo de ¼ do HP
- *   máximo do Mestre, e começa o combate cheia.
+ * - A Marionete tem um segundo HP próprio POR RANK (o mestre decide
+ *   o rank; HP base = % do HP máximo do Mestre, ceil; padrão D =
+ *   20%), e começa o combate cheia.
  * - O dano sofrido pelo Mestre DIVIDE: ¾ nele, ¼ no HP da Marionete
  *   (parcela = floor(¼), padrão Paladino/Domador, limitada ao HP que
  *   a Marionete ainda tem; a devolução da parcela é da loja).
@@ -30,6 +31,10 @@ import {
 } from "../src/lib/passives/index.ts";
 
 const {
+  COMPANION_RANKS,
+  COMPANION_RANK_HP_PCT,
+  normalizeCompanionRank,
+  companionRankMaxHp,
   classMarioneteCombatStart,
   classMarioneteAbsorbDamage,
   classMarioneteRecreate,
@@ -64,29 +69,66 @@ function outroChar(id = "out-1") {
   };
 }
 
-/** Estado com a Marionete ativa e cheia (HP máximo do Mestre = 200 → 50). */
-function startedState(maxHp = 200) {
+/** Estado com a Marionete ativa e cheia (Mestre 250, rank D 20% → 50). */
+function startedState(maxHp = 250, rank) {
   const st = emptyPassiveState();
-  classMarioneteCombatStart(st, mestreChar(), maxHp);
+  classMarioneteCombatStart(st, mestreChar(), maxHp, rank);
   return st;
 }
+
+describe("Ranks de fera/marionete — tabela (decisão do Jota, 12/12/2026)", () => {
+  it("10 ranks com as porcentagens decididas", () => {
+    assert.deepEqual(COMPANION_RANKS, [
+      { rank: "E", pct: 10 }, { rank: "D", pct: 20 }, { rank: "C", pct: 30 },
+      { rank: "B", pct: 40 }, { rank: "A", pct: 50 }, { rank: "SR", pct: 60 },
+      { rank: "SSR", pct: 80 }, { rank: "UR", pct: 90 }, { rank: "LR", pct: 100 },
+      { rank: "EX", pct: 150 },
+    ]);
+    for (const { rank, pct } of COMPANION_RANKS) {
+      assert.equal(COMPANION_RANK_HP_PCT[rank], pct);
+      assert.equal(companionRankMaxHp(rank, 1000), pct * 10);
+    }
+  });
+
+  it("HP base sempre arredonda pra cima (ceil)", () => {
+    assert.equal(companionRankMaxHp("B", 79), 32); // 40% de 79 = 31,6 → 32
+    assert.equal(companionRankMaxHp("D", 201), 41); // 20% de 201 = 40,2 → 41
+    assert.equal(companionRankMaxHp("E", 3), 1); // mínimo 1
+  });
+
+  it("sem rank ou rank inválido → padrão D", () => {
+    assert.equal(normalizeCompanionRank(undefined), "D");
+    assert.equal(normalizeCompanionRank("ZZ"), "D");
+    assert.equal(companionRankMaxHp(undefined, 200), 40);
+  });
+});
 
 function fio(st) {
   return st.entries.find((x) => x.id === "class:marionete:fio");
 }
 
 describe("Mestre de Marionetes — segundo HP (classMarioneteCombatStart)", () => {
-  it("começa cheia com ¼ do HP máximo do Mestre (floor)", () => {
+  it("começa cheia no rank padrão D (20% do HP máximo, ceil)", () => {
     const st = emptyPassiveState();
     const note = classMarioneteCombatStart(st, mestreChar(), 200);
-    assert.match(note, /Marionete ativa \(HP 50\)/);
+    assert.match(note, /Marionete ativa \(rank D · HP 40\)/);
     assert.equal(fio(st).active, true);
-    assert.equal(fio(st).meta.puppetHp, 50);
-    assert.equal(fio(st).meta.puppetMaxHp, 50);
+    assert.equal(fio(st).meta.rank, "D");
+    assert.equal(fio(st).meta.puppetHp, 40);
+    assert.equal(fio(st).meta.puppetMaxHp, 40);
 
     const st2 = emptyPassiveState();
     classMarioneteCombatStart(st2, mestreChar(), 201);
-    assert.equal(fio(st2).meta.puppetMaxHp, 50, "floor(201/4) = 50");
+    assert.equal(fio(st2).meta.puppetMaxHp, 41, "ceil(20% de 201) = 41");
+  });
+
+  it("rank escolhido pelo mestre define o HP (EX = 150%)", () => {
+    const st = emptyPassiveState();
+    const note = classMarioneteCombatStart(st, mestreChar(), 200, "EX");
+    assert.match(note, /rank EX · HP 300/);
+    assert.equal(fio(st).meta.rank, "EX");
+    assert.equal(fio(st).meta.puppetHp, 300);
+    assert.equal(fio(st).meta.puppetMaxHp, 300);
   });
 
   it("HP máximo pequeno: mínimo 1 (não nasce derrotada)", () => {
@@ -107,11 +149,11 @@ describe("Mestre de Marionetes — divisão do dano (classMarioneteAbsorbDamage)
   it("¼ do dano vai ao HP da Marionete (floor); o Mestre fica com ¾", () => {
     const st = startedState();
     assert.deepEqual(classMarioneteAbsorbDamage(st, "mes-1", 40), {
-      share: 10, puppetHp: 40, puppetMaxHp: 50, puppetLost: false,
+      share: 10, rank: "D", puppetHp: 40, puppetMaxHp: 50, puppetLost: false,
     });
     assert.equal(fio(st).meta.puppetHp, 40);
     assert.deepEqual(classMarioneteAbsorbDamage(st, "mes-1", 7), {
-      share: 1, puppetHp: 39, puppetMaxHp: 50, puppetLost: false,
+      share: 1, rank: "D", puppetHp: 39, puppetMaxHp: 50, puppetLost: false,
     });
   });
 
@@ -122,9 +164,9 @@ describe("Mestre de Marionetes — divisão do dano (classMarioneteAbsorbDamage)
   });
 
   it("parcela limitada ao HP que a Marionete ainda tem; zerar = perdida", () => {
-    const st = startedState(20); // HP da Marionete = 5
+    const st = startedState(25); // HP da Marionete = 5
     const r = classMarioneteAbsorbDamage(st, "mes-1", 100);
-    assert.deepEqual(r, { share: 5, puppetHp: 0, puppetMaxHp: 5, puppetLost: true });
+    assert.deepEqual(r, { share: 5, rank: "D", puppetHp: 0, puppetMaxHp: 5, puppetLost: true });
     assert.equal(fio(st).meta.puppetHp, 0);
   });
 
@@ -132,7 +174,7 @@ describe("Mestre de Marionetes — divisão do dano (classMarioneteAbsorbDamage)
     const st = emptyPassiveState();
     assert.equal(classMarioneteAbsorbDamage(st, "mes-1", 40).share, 0);
 
-    const st2 = startedState(20);
+    const st2 = startedState(25);
     classMarioneteAbsorbDamage(st2, "mes-1", 100); // zera o HP dela
     classMarioneteOnPuppetLost(st2, "mes-1");
     assert.equal(classMarioneteAbsorbDamage(st2, "mes-1", 40).share, 0);
@@ -146,7 +188,7 @@ describe("Mestre de Marionetes — divisão do dano (classMarioneteAbsorbDamage)
 
 describe("Mestre de Marionetes — perder a marionete (classMarioneteOnPuppetLost)", () => {
   it("HP zerado desbloqueia a Sombraneco e encerra a Marionete", () => {
-    const st = startedState(20);
+    const st = startedState(25);
     classMarioneteAbsorbDamage(st, "mes-1", 100);
     const r = classMarioneteOnPuppetLost(st, "mes-1");
     assert.equal(r.unlocked, true);
@@ -163,7 +205,7 @@ describe("Mestre de Marionetes — perder a marionete (classMarioneteOnPuppetLos
   });
 
   it("segunda chamada não redesbloqueia (idempotente); sem entrada, nada", () => {
-    const st = startedState(20);
+    const st = startedState(25);
     classMarioneteAbsorbDamage(st, "mes-1", 100);
     classMarioneteOnPuppetLost(st, "mes-1");
     assert.equal(classMarioneteOnPuppetLost(st, "mes-1").unlocked, false);
@@ -171,7 +213,7 @@ describe("Mestre de Marionetes — perder a marionete (classMarioneteOnPuppetLos
   });
 
   it("a Sombraneco pronta não expira com o tick de turnos (sem duração fixa)", () => {
-    const st = startedState(20);
+    const st = startedState(25);
     classMarioneteAbsorbDamage(st, "mes-1", 100);
     classMarioneteOnPuppetLost(st, "mes-1");
     for (let i = 0; i < 5; i++) tickPassiveDurations(st, "mes-1");
@@ -188,17 +230,37 @@ describe("Mestre de Marionetes — nova Marionete (classMarioneteRecreate)", () 
   });
 
   it("depois de perder, cria outra cheia e descarta a Sombraneco pronta", () => {
-    const st = startedState(20);
+    const st = startedState(25);
     classMarioneteAbsorbDamage(st, "mes-1", 100);
     classMarioneteOnPuppetLost(st, "mes-1");
     assert.equal(classMarioneteSombranecoReady(st, "mes-1"), true);
     const r = classMarioneteRecreate(st, mestreChar(), 200);
-    assert.deepEqual(r, { ok: true, puppetMaxHp: 50 });
+    assert.deepEqual(r, { ok: true, rank: "D", puppetMaxHp: 40 });
     assert.equal(fio(st).active, true);
-    assert.equal(fio(st).meta.puppetHp, 50);
+    assert.equal(fio(st).meta.puppetHp, 40);
     assert.equal(classMarioneteSombranecoReady(st, "mes-1"), false);
     // E a nova Marionete volta a dividir o dano.
     assert.equal(classMarioneteAbsorbDamage(st, "mes-1", 40).share, 10);
+  });
+
+  it("com ela cheia, o mestre define/troca o rank; danificada, não", () => {
+    const st = startedState(200); // rank D, HP 40/40
+    const r = classMarioneteRecreate(st, mestreChar(), 200, "SSR");
+    assert.deepEqual(r, { ok: true, rank: "SSR", puppetMaxHp: 160 });
+    assert.equal(fio(st).meta.rank, "SSR");
+    assert.equal(fio(st).meta.puppetHp, 160);
+    classMarioneteAbsorbDamage(st, "mes-1", 40); // danifica: 160 → 150
+    assert.equal(classMarioneteRecreate(st, mestreChar(), 200, "EX").ok, false);
+    assert.equal(fio(st).meta.puppetHp, 150, "sem curar de graça trocando o rank");
+  });
+
+  it("depois de perder, a nova Marionete nasce no rank escolhido", () => {
+    const st = startedState(25);
+    classMarioneteAbsorbDamage(st, "mes-1", 100);
+    classMarioneteOnPuppetLost(st, "mes-1");
+    const r = classMarioneteRecreate(st, mestreChar(), 200, "A");
+    assert.deepEqual(r, { ok: true, rank: "A", puppetMaxHp: 100 });
+    assert.equal(fio(st).meta.rank, "A");
   });
 
   it("não-Mestre não cria Marionete", () => {
@@ -210,7 +272,7 @@ describe("Mestre de Marionetes — nova Marionete (classMarioneteRecreate)", () 
 
 describe("Mestre de Marionetes — Sombraneco pronta/consumo", () => {
   function lostState() {
-    const st = startedState(20);
+    const st = startedState(25);
     classMarioneteAbsorbDamage(st, "mes-1", 100);
     classMarioneteOnPuppetLost(st, "mes-1");
     return st;

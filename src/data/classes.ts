@@ -340,7 +340,7 @@ const rows: Row[] = [
     primary: "int",
     bonus: { hp: 4, est: 4, int: 3, agi: 3, atk: 2 },
     passive: "Laço Bestial",
-    desc: "Pode criar um vínculo com 1 criatura aliada. O Domador compartilha 20% do dano recebido com a criatura. Enquanto estiverem próximos, recebe +2 AGI. Se a criatura for derrotada, ativa Fúria de Domador por 3 turnos, concedendo +3 ATK e +3 AGI. O vínculo só pode ser estabelecido novamente após o combate.",
+    desc: "Pode criar um vínculo com 1 fera, que tem HP próprio por rank (o mestre decide o rank: E 10%, D 20%, C 30%, B 40%, A 50%, SR 60%, SSR 80%, UR 90%, LR 100%, EX 150% do HP máximo do Domador, arredondado pra cima). A fera assume 20% do dano recebido pelo Domador. Enquanto a fera estiver viva, recebe +2 AGI. Se a fera for derrotada, ativa Fúria de Domador por 3 turnos, concedendo +3 ATK e +3 AGI.",
   },
 
   {
@@ -376,7 +376,7 @@ const rows: Row[] = [
     primary: "int",
     bonus: {},
     passive: "Fios do Destino",
-    desc: "A Marionete é sua principal arma e é controlada por fios. Ela age sob o comando do Mestre de Marionetes. A Marionete tem HP próprio, igual a ¼ do HP máximo do Mestre de Marionetes, e começa o combate com ele cheio. O dano sofrido pelo Mestre de Marionetes divide: ¾ nele e ¼ na Marionete. Apenas 1 Marionete pode estar ativa. Marionete Sombraneco: após perder a Marionete (HP dela zerado), pode escolher um inimigo e utilizar sua sombra para imobilizá-lo por 1 turno.",
+    desc: "A Marionete é sua principal arma e é controlada por fios. Ela age sob o comando do Mestre de Marionetes. A Marionete tem HP próprio por rank (o mestre decide o rank: E 10%, D 20%, C 30%, B 40%, A 50%, SR 60%, SSR 80%, UR 90%, LR 100%, EX 150% do HP máximo do Mestre de Marionetes, arredondado pra cima) e começa o combate com ele cheio. O dano sofrido pelo Mestre de Marionetes divide: ¾ nele e ¼ na Marionete. Apenas 1 Marionete pode estar ativa. Marionete Sombraneco: após perder a Marionete (HP dela zerado), pode escolher um inimigo e utilizar sua sombra para imobilizá-lo por 1 turno.",
   },
 
   {

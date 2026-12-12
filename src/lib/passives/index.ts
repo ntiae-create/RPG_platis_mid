@@ -157,6 +157,10 @@ export {
   classCavaleiroCelesteLandDescida,
   classCavaleiroCelesteResetTurn,
   classElementalistaOnSkill,
+  COMPANION_RANKS,
+  COMPANION_RANK_HP_PCT,
+  normalizeCompanionRank,
+  companionRankMaxHp,
   classDomadorShareDamage,
   classDomadorSetBond,
   classDomadorStatMods,
@@ -176,6 +180,7 @@ export {
   classIlusionistaOnHit,
   classBufaoExtremistBonusDamage,
 } from "./class-rules";
+export type { CompanionRank } from "./class-rules";
 
 export {
   registerLazuliHit,
@@ -188,7 +193,7 @@ import type { Character } from "@/data/types";
 import type { PassiveCombatState, PassiveVisual } from "./types";
 import { RACE_BY_ID } from "@/data/races";
 import { CLASS_BY_ID } from "@/data/classes";
-import { classBerserkAtkBonus, classFeiticeiroAtkMgcFromState, classBufaoAgiBonus, classAlquimistaSombrioProfanaMods } from "./class-rules";
+import { classBerserkAtkBonus, classFeiticeiroAtkMgcFromState, classBufaoAgiBonus, classAlquimistaSombrioProfanaMods, normalizeCompanionRank } from "./class-rules";
 
 export function listPassiveVisuals(
   ch: Character,
@@ -339,8 +344,11 @@ export function listPassiveVisuals(
         (x) => x.characterId === ch.id && x.id === "class:domador:laco",
       );
       const fury = Boolean(e?.active && e.meta?.fury);
-      const creatureId =
-        typeof e?.meta?.creatureId === "string" ? e.meta.creatureId : null;
+      const beastHp =
+        typeof e?.meta?.beastHp === "number" ? e.meta.beastHp : null;
+      const beastMaxHp =
+        typeof e?.meta?.beastMaxHp === "number" ? e.meta.beastMaxHp : null;
+      const beastRank = normalizeCompanionRank(e?.meta?.rank);
       visuals.push({
         id: "class:domador:laco",
         name: "Laço Bestial",
@@ -348,9 +356,9 @@ export function listPassiveVisuals(
         active: Boolean(e?.active),
         detail: fury
           ? `ATIVA · Fúria de Domador (${e?.turnsRemaining ?? "?"} turnos) · +3 ATK/+3 AGI`
-          : creatureId
-            ? "ATIVA · criatura vinculada recebe 20% do dano; +2 AGI a até 3 casas dela"
-            : "Vincule 1 criatura aliada (botão Laço Bestial)",
+          : beastHp !== null && beastHp > 0
+            ? `ATIVA · Fera rank ${beastRank} · HP ${beastHp}/${beastMaxHp ?? beastHp} · assume 20% do dano; +2 AGI enquanto viva`
+            : "Vincule 1 fera (botão Laço Bestial — o mestre escolhe o rank)",
         turnsRemaining: e?.turnsRemaining ?? undefined,
       });
     } else if (cls.id === "mestre-de-marionetes") {
@@ -362,6 +370,7 @@ export function listPassiveVisuals(
       const puppetMaxHp =
         typeof e?.meta?.puppetMaxHp === "number" ? e.meta.puppetMaxHp : null;
       const sombraneco = Boolean(e?.meta?.sombraneco === true);
+      const puppetRank = normalizeCompanionRank(e?.meta?.rank);
       visuals.push({
         id: "class:marionete:fio",
         name: "Fios do Destino",
@@ -370,7 +379,7 @@ export function listPassiveVisuals(
         detail: sombraneco
           ? "ATIVA · Marionete Sombraneco pronta (imobilizar 1 inimigo por 1 turno)"
           : puppetHp !== null && puppetHp > 0
-            ? `ATIVA · Marionete HP ${puppetHp}/${puppetMaxHp ?? puppetHp} · dano recebido divide ¾ Mestre / ¼ Marionete`
+            ? `ATIVA · Marionete rank ${puppetRank} · HP ${puppetHp}/${puppetMaxHp ?? puppetHp} · dano recebido divide ¾ Mestre / ¼ Marionete`
             : "Marionete caída — crie outra (botão Nova Marionete)",
       });
     } else if (cls.id === "clerigo") {

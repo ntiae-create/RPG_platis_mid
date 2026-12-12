@@ -104,6 +104,10 @@ export {
   classCavaleiroCelesteLandDescida,
   classCavaleiroCelesteResetTurn,
   classElementalistaOnSkill,
+  COMPANION_RANKS,
+  COMPANION_RANK_HP_PCT,
+  normalizeCompanionRank,
+  companionRankMaxHp,
   classDomadorShareDamage,
   classDomadorSetBond,
   classDomadorStatMods,
@@ -122,3 +126,4 @@ export {
   classArmadilheiroTrigger,
   classIlusionistaOnHit,
 } from "./class-rules-c";
+export type { CompanionRank } from "./class-rules-c";
