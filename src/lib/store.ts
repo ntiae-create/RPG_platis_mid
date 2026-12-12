@@ -1427,6 +1427,62 @@ function necromanteTurnGuard(s: AppState, characterId: string): Character | null
   return classTurnGuard(s, characterId, "necromante");
 }
 
+/**
+ * 0 HP não participa do combate (decisão do Jota, 12/12/2026): quem
+ * cai sai dos participantes/ordem (bloco de abate do rollCombat) e
+ * quem começa com 0 HP nem entra (startCombat). O caído continua
+ * presente como cadáver curável/revivível — cura que o levanta
+ * (HP > 0) o coloca de volta na batalha por aqui: participantes,
+ * fim da ordem de turnos, casa no lado dos personagens e movimento
+ * cheio. O cadáver registrado é consumido (não revive de novo pelo
+ * Necromante). Temporário caído (Servo/invocação/projeto/Clone)
+ * some na queda e não volta por cura. Revive do Necromante tem
+ * caminho próprio (reviveNecromanteAlly) e não passa por aqui.
+ */
+function rejoinCombatAfterHeal(
+  get: () => AppState,
+  set: (partial: Partial<AppState>) => void,
+  characterId: string,
+): void {
+  const s = get();
+  if (!s.combatActive || s.combatMode !== "normal") return;
+  const ch = s.characters[characterId];
+  if (!ch || ch.current.hp <= 0) return;
+  if (s.combatParticipants.includes(characterId)) return;
+  if (
+    ch.classId === SERVO_CLASS_ID ||
+    ch.classId === SUMMON_CLASS_ID ||
+    ch.classId === PROJECT_CLASS_ID ||
+    ch.classId === CLONE_CLASS_ID
+  ) return;
+  const st = clonePassiveState(s);
+  classNecromanteConsumeCorpse(st, characterId);
+  const sameSideCount = s.combatParticipants.filter(
+    (id) => Boolean(s.characters[id]),
+  ).length;
+  set({
+    combatParticipants: [...s.combatParticipants, characterId],
+    combatOrder: s.combatOrder.length > 0
+      ? [...s.combatOrder, characterId]
+      : s.combatOrder,
+    combatPositions: {
+      ...s.combatPositions,
+      [characterId]: s.combatPositions[characterId] ?? {
+        x: 1,
+        y: Math.min(11, 2 + sameSideCount * 2),
+      },
+    },
+    combatMovement: { ...s.combatMovement, [characterId]: MOVE_PER_TURN },
+    combatPassiveState: st,
+    combatLog: [{
+      id: uid("lg"),
+      at: Date.now(),
+      kind: "system" as const,
+      text: `${ch.name} voltou ao combate (HP acima de 0) — participa de novo.`,
+    }, ...s.combatLog].slice(0, 80),
+  });
+}
+
 function clonePassiveState(s: AppState): PassiveCombatState {
   return {
     ...s.combatPassiveState,
@@ -2145,6 +2201,12 @@ export const usePlatis = create<AppState>()(
           return;
         }
 
+        // 0 HP não participa do combate (Jota, 12/12/2026): caído
+        // não entra nem pelo toggle manual — ele volta por cura
+        // (rejoinCombatAfterHeal) ou revive do Necromante.
+        const fighter = get().characters[id] ?? get().combatEnemies[id];
+        if (fighter && fighter.current.hp <= 0) return;
+
         set({
           combatParticipants: [...participants, id],
         });
@@ -2153,6 +2215,11 @@ export const usePlatis = create<AppState>()(
       moveCombatParticipant: (id, x, y) => {
         const state = get();
         if (!state.combatParticipants.includes(id)) return;
+        // 0 HP não participa do combate (Jota, 12/12/2026): caído
+        // não se move (rede de segurança — a queda já o tira dos
+        // participantes, então ele nem chega aqui).
+        const mover = state.characters[id] ?? state.combatEnemies[id];
+        if (!mover || mover.current.hp <= 0) return;
         // Dono do movimento: o mestre move todo mundo; o jogador move
         // só o próprio personagem, pelo vínculo por NOME (o nome
         // declarado no seletor "Sou o..." resolve para o id — ver
@@ -6557,13 +6624,21 @@ export const usePlatis = create<AppState>()(
       selectFighter: (which, id) => {
         const state = get();
         const fighter = id ? (state.characters[id] ?? state.combatEnemies[id] ?? null) : null;
-        const combatParticipants = id && fighter
+        // 0 HP não participa do combate (Jota, 12/12/2026): selecionar
+        // um caído só marca atacante/defensor no painel (ex.: mirar
+        // cura/revive nele) — ele NÃO entra nos participantes, sem
+        // casa nem movimento, e o rollCombat barra agir/ser atacado.
+        // Sem isso, selecionar o caído o recolocava na batalha e
+        // ainda bloqueava o revive do Necromante (que exige o
+        // cadáver fora dos participantes).
+        const fighterAlive = Boolean(fighter && fighter.current.hp > 0);
+        const combatParticipants = id && fighterAlive
           ? [...new Set([...state.combatParticipants, id])]
           : state.combatParticipants;
         const combatPositions = { ...state.combatPositions };
         const combatMovement = { ...state.combatMovement };
 
-        if (id && fighter && !(id in combatPositions)) {
+        if (id && fighterAlive && !(id in combatPositions)) {
           const isEnemy = Boolean(state.combatEnemies[id]);
           const sameSideCount = combatParticipants.filter((participantId) =>
             isEnemy
@@ -6595,6 +6670,27 @@ export const usePlatis = create<AppState>()(
         const atk = s.attackerId ? (s.characters[s.attackerId] ?? s.combatEnemies[s.attackerId] ?? null) : null;
         const def = s.defenderId ? (s.characters[s.defenderId] ?? s.combatEnemies[s.defenderId] ?? null) : null;
         if (!atk || !def) return;
+
+        // 0 HP não participa do combate (decisão do Jota,
+        // 12/12/2026): caído não age — sem ataque, sem skill, sem
+        // gastar turno nem recurso. Vale personagem e inimigo, PvP
+        // e PvE (o turno dele já é pulado no nextTurn/startCombat;
+        // isto cobre a seleção manual no painel, por isso vem antes
+        // da checagem de turno: o log explica a barra). Quem encerra
+        // o combate entre personagens é o mestre (ver fim da
+        // rolagem).
+        if (atk.current.hp <= 0) {
+          set({
+            combatLog: [{
+              id: uid("lg"),
+              at: Date.now(),
+              kind: "system" as const,
+              text: `${atk.name} está caído (0 HP) e não participa do combate.`,
+            }, ...get().combatLog].slice(0, 80),
+            pendingCounter: null,
+          });
+          return;
+        }
 
         if (
           s.combatActive &&
@@ -6657,6 +6753,37 @@ export const usePlatis = create<AppState>()(
         const parsedSkillCommands = skill?.commandText
           ? parseSkillCommands(skill.commandText)
           : [];
+        // 0 HP não participa do combate (Jota, 12/12/2026): caído
+        // não pode ser alvo de ataque — a ação é barrada sem gastar
+        // turno nem recurso. Cura/buff em aliado caído continua
+        // possível: skill de suporte (comum ou de kit) mira o caído
+        // e o dano de ataque da rolagem é suprimido logo após o
+        // resolver (suporte não é ataque; sem isso a cura do kit,
+        // que roda antes do dano, seria desfeita pela rolagem).
+        const defenderFallen = def.current.hp <= 0;
+        const kitSkillForGuard = "raceId" in atk && skillId
+          ? getKitSkill(
+              atk,
+              String(skillId).startsWith("kit:")
+                ? String(skillId).slice(4)
+                : (skill?.name ?? skillId),
+            )?.skill
+          : undefined;
+        const supportAction =
+          skill?.type === "heal" || skill?.type === "buff" ||
+          kitSkillForGuard?.type === "heal" || kitSkillForGuard?.type === "buff";
+        if (defenderFallen && !supportAction) {
+          set({
+            combatLog: [{
+              id: uid("lg"),
+              at: Date.now(),
+              kind: "system" as const,
+              text: `${def.name} já está caído (0 HP) e não participa do combate — não pode ser alvo de ataque.`,
+            }, ...get().combatLog].slice(0, 80),
+            pendingCounter: null,
+          });
+          return;
+        }
         if (skill && skill.status !== "approved") return;
         if (skill && "raceId" in atk) {
           // Duelista: habilidades utilizam EST (custo de MP vira
@@ -6726,6 +6853,18 @@ export const usePlatis = create<AppState>()(
               // PvP — sem ele, a Harmonia não valia no PvE).
               bardoId: harmonyBardoId,
             });
+        if (defenderFallen && supportAction) {
+          // Suporte em caído não é ataque (Jota, 12/12/2026): sem
+          // dano e sem contra-ataque sobre quem já caiu. O acerto
+          // fica forçado para os efeitos de cura/buff aplicarem
+          // (caído não esquiva de cura; efeito de cura com alvo
+          // explícito exigiria acerto no loop de efeitos). O dano
+          // é zerado de novo antes da aplicação, para comando de
+          // dano/Descontrole não furarem a supressão.
+          res.hit = true;
+          res.damage = 0;
+          res.counterAvailable = false;
+        }
         if (res.passiveState) {
           set({ combatPassiveState: res.passiveState });
         }
@@ -6826,6 +6965,9 @@ export const usePlatis = create<AppState>()(
                 get().patchCharacter(allyId, {
                   current: { ...al.current, hp: Math.min(maxHp, al.current.hp + heal) },
                 });
+                // Cura que levanta o caído o coloca de volta na
+                // batalha (0 HP não participa — Jota, 12/12/2026).
+                rejoinCombatAfterHeal(get, set, allyId);
               },
               log: (text) => logs.push(text),
               rollDie: (sides) => rollDie(sides),
@@ -6999,6 +7141,7 @@ export const usePlatis = create<AppState>()(
                   const healAmt = Math.floor(targetMaxHp * r.heal);
                   if (healAmt > 0) {
                     get().patchCharacter(def.id, { current: { ...targetCh.current, hp: Math.min(targetMaxHp, targetCh.current.hp + healAmt) } });
+                    rejoinCombatAfterHeal(get, set, def.id);
                   }
                 }
               }
@@ -7202,6 +7345,12 @@ export const usePlatis = create<AppState>()(
 
         // O Efeito da Morte soma dano extra sem contar esse extra como uma nova marca.
         res.damage = lazuliBaseDamage + lazuliDeathDamage;
+
+        if (defenderFallen && supportAction) {
+          // Suporte em caído: nenhum dano entra, nem de comando da
+          // skill ou Descontrole (ver guarda no início da rolagem).
+          res.damage = 0;
+        }
 
         if (res.hit && res.damage > 0) {
           if ("raceId" in def) {
@@ -7892,6 +8041,9 @@ export const usePlatis = create<AppState>()(
                     hp: Math.min(maxHp, character.current.hp + healAmt),
                   },
                 });
+                // Cura que levanta o caído o coloca de volta na
+                // batalha (0 HP não participa — Jota, 12/12/2026).
+                rejoinCombatAfterHeal(get, set, targetId);
                 if (seal.note && healAmt < rawHeal) {
                   set({
                     combatLog: [{
@@ -8001,8 +8153,12 @@ export const usePlatis = create<AppState>()(
         const defeatedCharacter = get().characters[def.id];
         const defeatedEnemy = get().combatEnemies[def.id];
 
-        const defeatedId =
-          defeatedCharacter && defeatedCharacter.current.hp <= 0
+        // Só conta como queda quem estava vivo no início da
+        // rolagem: suporte em caído que continua com 0 HP não
+        // re-dispara o bloco de abate nem o fim de combate.
+        const defeatedId = defenderFallen
+          ? null
+          : defeatedCharacter && defeatedCharacter.current.hp <= 0
             ? def.id
             : defeatedEnemy && defeatedEnemy.current.hp <= 0
               ? def.id
@@ -8348,13 +8504,32 @@ export const usePlatis = create<AppState>()(
             get().combatEnemies[id].current.hp > 0,
         );
 
+        // Fim de combate (correção de 12/12/2026, desenho do
+        // Jota): combate entre personagens NÃO encerra sozinho —
+        // quem encerra é o mestre (endCombat). O encerramento
+        // automático só vale quando os DOIS lados tinham
+        // participantes e um deles caiu por completo. Antes, num
+        // combate sem inimigos, remainingEnemies era 0 desde o
+        // início e a primeira queda encerrava tudo, com a mensagem
+        // errada ("todos os inimigos foram derrotados"). O caído já
+        // saiu dos participantes no bloco de abate, então "tinha
+        // participantes" conta também quem acabou de cair.
+        const participantsNow = get().combatParticipants;
+        const hadPlayers =
+          participantsNow.some((id) => Boolean(get().characters[id])) ||
+          Boolean(defeatedCharacter);
+        const hadEnemies =
+          participantsNow.some((id) => Boolean(get().combatEnemies[id])) ||
+          Boolean(defeatedEnemy);
+        const playersDown = hadPlayers && remainingPlayers.length === 0;
+        const enemiesDown = hadEnemies && remainingEnemies.length === 0;
+
         const combatFinished =
           Boolean(defeatedId) &&
           !duelistaSuppressFinish &&
-          (
-            remainingPlayers.length === 0 ||
-            remainingEnemies.length === 0
-          );
+          hadPlayers &&
+          hadEnemies &&
+          (playersDown || enemiesDown);
 
         if (combatFinished) {
           // Necromante/Invocador/Artífice: fim do combate limpa
@@ -8381,7 +8556,7 @@ export const usePlatis = create<AppState>()(
                 at: Date.now(),
                 kind: "system" as const,
                 text:
-                  remainingPlayers.length === 0
+                  playersDown
                     ? "Combate encerrado: todos os jogadores foram derrotados."
                     : "Combate encerrado: todos os inimigos foram derrotados.",
               },
@@ -8556,6 +8731,13 @@ export const usePlatis = create<AppState>()(
           s.combatEnemies[s.pendingCounter.attackerId];
 
         if (!def || !atk) {
+          set({ pendingCounter: null });
+          return;
+        }
+
+        // 0 HP não participa do combate (Jota, 12/12/2026): caído
+        // não contra-ataca nem pode ser alvo do contra-ataque.
+        if (def.current.hp <= 0 || atk.current.hp <= 0) {
           set({ pendingCounter: null });
           return;
         }

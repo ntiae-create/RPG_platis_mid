@@ -13,11 +13,10 @@
  * O motor não tem times: com inimigos em campo, personagem que
  * derruba personagem é presumido aliado (fogo amigo) e não vira alvo
  * da Vingança; num combate sem inimigos (duelo PvP puro), o
- * personagem que deu o golpe final é o rival presumido e é marcado
- * — mas esse combate já se encerra na primeira queda (limite
- * pré-existente: sem combatEnemies, remainingEnemies é 0 e o
- * rollCombat encerra o combate), então o +25% do PvP é validado no
- * resolver (scripts/ronin.test.mjs).
+ * personagem que deu o golpe final é o rival presumido e é marcado.
+ * Desde 12/12/2026 o PvP não encerra sozinho na queda (quem encerra
+ * é o mestre), então a marca pode ser cobrada na mesma batalha; o
+ * +25% do PvP também é validado no resolver (scripts/ronin.test.mjs).
  *
  * Roda com `node --test` no ambiente isolado, mesmo padrão do
  * Caçador/Gladiador. D20s determinísticos (11; empate resolvido por
@@ -201,7 +200,7 @@ test("PvE: sem Ronin em combate, queda de aliado não cria marca nem log", () =>
   assert.doesNotMatch(logText(), /Vingança/);
 });
 
-test("PvP puro: rival derruba aliado → Ronin marca o rival (combate se encerra na queda, limite pré-existente)", () => {
+test("PvP puro: rival derruba aliado → Ronin marca o rival e o combate continua (mestre encerra)", () => {
   fresh();
   addChar("Ronin", "ronin", 30);
   const aliado = addChar("Aliado", "guerreiro", 10);
@@ -212,8 +211,9 @@ test("PvP puro: rival derruba aliado → Ronin marca o rival (combate se encerra
   attack(rival, aliado);
   assert.ok(api().characters[aliado].current.hp <= 0);
   assert.match(logText(), /Vingança dos 47.*Rival derrubou Aliado/, "rival marcado como responsável");
-  // Sem combatEnemies, remainingEnemies é 0 e o rollCombat encerra o
-  // combate na primeira queda (estado passivo resetado) — o +25% do
-  // PvP vale no resolver, validado em scripts/ronin.test.mjs.
-  assert.equal(api().combatActive, false);
+  // Combate entre personagens não encerra sozinho (Jota,
+  // 12/12/2026): a marca fica ativa e o Ronin pode cobrar a
+  // Vingança na mesma batalha; quem encerra é o mestre.
+  assert.equal(api().combatActive, true, "PvP não encerra na primeira queda");
+  assert.ok(!api().combatParticipants.includes(aliado), "aliado caído fora da batalha (0 HP não participa)");
 });

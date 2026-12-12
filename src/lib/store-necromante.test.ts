@@ -13,9 +13,10 @@
  * fim do combate limpa os Servos. O corpo fica em
  * scripts/necromante.test.mjs.
  *
- * Limite pré-existente (mesmo do Ronin): duelo PvP puro sem
- * combatEnemies se encerra na primeira queda, então o Servo de
- * rival é validado com um inimigo em campo mantendo o combate vivo.
+ * Nota (12/12/2026): duelo PvP puro sem combatEnemies não encerra
+ * sozinho na primeira queda (quem encerra é o mestre), então o
+ * Servo de rival também vale sem inimigo em campo; o cenário aqui
+ * mantém um inimigo vivo de qualquer forma.
  *
  * Roda com `node --test` no ambiente isolado (imports relativos .ts),
  * mesmo padrão dos testes do Armadilheiro. Dado determinístico igual

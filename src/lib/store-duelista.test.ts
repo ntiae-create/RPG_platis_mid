@@ -443,7 +443,7 @@ test("PvP: Domínio isola o rival, vitória não encerra a luta com aliado fora"
   assert.match(logText(), /venceu o Domínio do Duelo/);
 });
 
-test("PvP puro com Clone: promoção mantém o duelo e a vitória encerra", () => {
+test("PvP puro com Clone: promoção mantém o duelo; vitória no Domínio não encerra sozinha (mestre encerra)", () => {
   fresh();
   const du = addDuelista();
   const rival = addChar("Rival", "guerreiro", { agi: 10 });
@@ -467,7 +467,12 @@ test("PvP puro com Clone: promoção mantém o duelo e a vitória encerra", () =
   patchHp(rival, 10);
   attack(du, rival);
   assert.match(logText(), /venceu o Domínio do Duelo/);
-  assert.equal(api().combatActive, false, "só restou o lado do Duelista: combate encerra");
+  // Combate entre personagens não encerra sozinho (Jota,
+  // 12/12/2026): só restou o lado do Duelista, mas quem encerra
+  // é o mestre.
+  assert.equal(api().combatActive, true, "PvP não encerra sozinho nem na vitória do Domínio");
+  api().endCombat();
+  assert.equal(api().combatActive, false, "mestre encerra");
 });
 
 test("Habilidades utilizam EST e ATK MGC é 0", () => {
