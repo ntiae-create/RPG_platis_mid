@@ -9030,7 +9030,7 @@ export const usePlatis = create<AppState>()(
               id: uid("lg"),
               at: Date.now(),
               kind: "counter" as const,
-              text: `${def.name} contra-ataca (−3 EST, sem crítico).`,
+              text: `${def.name} contra-ataca (−3 EST).`,
             },
             ...res.log,
             ...s.combatLog,

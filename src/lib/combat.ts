@@ -209,7 +209,7 @@ function tieBreak(
  * acerta; total empatado cai no desempate por atributos acima.
  * DEF/RES não reduzem o dano — são a defesa neste confronto (antes
  * só entravam no desempate de D20 igual). Crítico (15–19 ×2, 20 ×3),
- * contra-ataque (defensor ≥17 vencendo a rolagem) e penalidades de
+ * contra-ataque (defensor > 13 e atacante < 8) e penalidades de
  * precisão (Cegueira/escondido, rolagem <12) continuam lendo a
  * rolagem pura do D20, sem o atributo.
  */
@@ -238,6 +238,31 @@ function confrontation(
     logText:
       `${attackerName} D20 = ${attackerRoll} + ${atkLabel} ${atkStat} = ${attackerTotal}` +
       `  ·  ${defenderName} D20 = ${defenderRoll} + ${defLabel} ${defStat} = ${defenderTotal}`,
+  };
+}
+
+/**
+ * Contra-ataque (decisão do Jota, 12/12/2026): só acontece quando o
+ * defensor rola acima de 13 no D20 (14–20) E o atacante rola abaixo
+ * de 8 (1–7) no confronto daquele ataque — as duas condições, sobre
+ * as rolagens puras, sem o atributo. Vale literalmente mesmo se o
+ * total com atributo ainda favorecer o atacante (ataque acerta e
+ * mesmo assim abre o contra-ataque). Antes era defensor ≥17 vencendo
+ * a rolagem do atacante.
+ */
+export function counterAttackAvailable(attackerRoll: number, defenderRoll: number): boolean {
+  return defenderRoll > 13 && attackerRoll < 8;
+}
+
+/** Nota + log do contra-ataque aberto, com as duas rolagens. */
+function counterAvailableLog(
+  defenderName: string,
+  attackerRoll: number,
+  defenderRoll: number,
+): { note: string; text: string } {
+  return {
+    note: `Contra-ataque disponível (defensor D20 ${defenderRoll} > 13 e atacante D20 ${attackerRoll} < 8)`,
+    text: `${defenderName} pode contra-atacar (−3 EST): defensor tirou ${defenderRoll} (> 13) e atacante tirou ${attackerRoll} (< 8). Ou esquivar/defender (0 EST).`,
   };
 }
 
@@ -341,6 +366,19 @@ export function resolveEnemyAttack(opts: {
   );
   logs.push(log("roll", conf.logText));
 
+  // Contra-ataque (Jota, 12/12/2026): defensor > 13 e atacante < 8
+  // nas rolagens puras. Computado aqui para valer também nos
+  // retornos antecipados abaixo (espelho, esquiva do Oráculo). O log
+  // só anuncia quando o defensor é personagem — é quem a loja deixa
+  // contra-atacar (resolveCounter); defensor inimigo mantém a flag,
+  // como antes, sem anúncio.
+  const counterAvailable = counterAttackAvailable(attackerRoll, defenderRoll);
+  if (counterAvailable && "raceId" in opts.defender) {
+    const counter = counterAvailableLog(opts.defender.name, attackerRoll, defenderRoll);
+    notes.push(counter.note);
+    logs.push(log("counter", counter.text));
+  }
+
 
   {
     const mir = "raceId" in opts.defender ? raceDoppelMirrorAbsorb(passiveState, opts.defender) : { absorb: false, note: null };
@@ -351,7 +389,7 @@ export function resolveEnemyAttack(opts: {
       logs.push(log("miss", opts.defender.name+": "+(mir.note||"Espelho")+" (devolve "+reflect+")"));
       return {
         attackerRoll, defenderRoll, hit:false, critMult:1, damage:0, damageDie:0, damageSides:0,
-        counterAvailable: defenderRoll>=17 && defenderRoll>attackerRoll, stun:false, notes, log:logs, passiveState,
+        counterAvailable, stun:false, notes, log:logs, passiveState,
       };
     }
   }
@@ -399,7 +437,7 @@ export function resolveEnemyAttack(opts: {
       logs.push(log("miss", `${opts.defender.name}: ${dodge.note}`));
       return {
         attackerRoll, defenderRoll, hit: false, critMult: 1, damage: 0, damageDie: 0, damageSides: 0,
-        counterAvailable: defenderRoll >= 17 && defenderRoll > attackerRoll, stun: false, notes, log: logs, passiveState,
+        counterAvailable, stun: false, notes, log: logs, passiveState,
       };
     }
   }
@@ -408,7 +446,6 @@ export function resolveEnemyAttack(opts: {
   const sides = Math.max(1, opts.kind === "magical" ? aStats.atkMgc : aStats.atk);
   const damageDie = hit ? rollDie(sides) : 0;
   let damage = hit ? Math.round(damageDie * mult) : 0;
-  const counterAvailable = defenderRoll >= 17 && defenderRoll > attackerRoll;
 
   // Assassino — Ponto Fraco (PvE): +25% pelas costas ou em
   // Furtividade, mesmo gancho do PvP (antes não existia neste
@@ -867,6 +904,16 @@ export function resolveAttack(opts: {
   );
   logs.push(log("roll", conf.logText));
 
+  // Contra-ataque (Jota, 12/12/2026): defensor > 13 e atacante < 8
+  // nas rolagens puras. Computado aqui para valer também nos
+  // retornos antecipados abaixo (esquivas de raça, Oráculo).
+  const counterAvailable = counterAttackAvailable(attackerRoll, defenderRoll);
+  if (counterAvailable) {
+    const counter = counterAvailableLog(opts.defender.name, attackerRoll, defenderRoll);
+    notes.push(counter.note);
+    logs.push(log("counter", counter.text));
+  }
+
   if (raceAvoidAttack(opts.defender.raceId)) {
     notes.push("Travessura: ataque evitado");
     logs.push(log("miss", `${opts.defender.name} evita completamente o ataque (Travessura).`));
@@ -878,7 +925,7 @@ export function resolveAttack(opts: {
       damage: 0,
       damageDie: 0,
       damageSides: 0,
-      counterAvailable: defenderRoll >= 17 && defenderRoll > attackerRoll,
+      counterAvailable,
       stun: false,
       notes,
       log: logs,
@@ -897,7 +944,7 @@ export function resolveAttack(opts: {
       damage: 0,
       damageDie: 0,
       damageSides: 0,
-      counterAvailable: defenderRoll >= 17 && defenderRoll > attackerRoll,
+      counterAvailable,
       stun: false,
       notes,
       log: logs,
@@ -918,7 +965,7 @@ export function resolveAttack(opts: {
         damage: 0,
         damageDie: 0,
         damageSides: 0,
-        counterAvailable: defenderRoll >= 17 && defenderRoll > attackerRoll,
+        counterAvailable,
         stun: false,
         notes,
         log: logs,
@@ -977,7 +1024,7 @@ export function resolveAttack(opts: {
         damage: 0,
         damageDie: 0,
         damageSides: 0,
-        counterAvailable: defenderRoll >= 17 && defenderRoll > attackerRoll,
+        counterAvailable,
         stun: false,
         notes,
         log: logs,
@@ -1431,17 +1478,6 @@ export function resolveAttack(opts: {
     // B10: erro do Arqueiro zera a Concentração (não vale para ataque evitado por raça).
     classArqueiroOnMiss(passiveState, opts.attacker);
     logs.push(log("miss", `${opts.attacker.name} erra o ataque contra ${opts.defender.name}.`));
-  }
-
-  const counterAvailable = defenderRoll >= 17 && defenderRoll > attackerRoll;
-  if (counterAvailable) {
-    notes.push("Contra-ataque disponível (D20 ≥ 17 e maior que o atacante)");
-    logs.push(
-      log(
-        "counter",
-        `${opts.defender.name} pode contra-atacar (−3 EST, sem crítico) ou esquivar/defender (0 EST).`,
-      ),
-    );
   }
 
   return {
