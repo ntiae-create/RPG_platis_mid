@@ -233,3 +233,23 @@ test("Nova fera: só depois que a atual cai; volta cheia no rank escolhido e des
   assert.equal(lacoEntry(domador)?.meta.fury, undefined);
   assert.match(logText(), /fera rank EX vinculada/);
 });
+
+test("Trava do mestre: jogador não concede a fera nem escolhe rank; o mestre concede (loja)", () => {
+  fresh();
+  const domador = addDomador();
+  addEnemy();
+  api().startCombat();
+
+  // Jogador: a ação é recusada — nenhuma fera vinculada, sem log.
+  api().setRole("jogador");
+  api().setDomadorBond(domador, "EX");
+  assert.equal(lacoEntry(domador)?.meta.rank, undefined);
+  assert.ok(!logText().includes("fera rank EX vinculada"));
+
+  // Mestre da mesa: concede normalmente, no rank escolhido.
+  api().setRole("mestre");
+  api().setDomadorBond(domador, "EX");
+  assert.equal(lacoEntry(domador)?.meta.rank, "EX");
+  assert.equal(beastHp(domador), beastMaxHp(domador, 150));
+  assert.match(logText(), /fera rank EX vinculada/);
+});

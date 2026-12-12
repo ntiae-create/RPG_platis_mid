@@ -322,9 +322,10 @@ export function CombatPanel() {
   const ritaButton = ritaSummonButtonState(ritaSummonDay, ritaBattle, combatActive);
   // Motivo da última tentativa negada (a loja também registra no log).
   const [ritaSummonError, setRitaSummonError] = useState<string | null>(null);
-  // Ranks de fera/marionete (12/12/2026): o mestre escolhe o rank ao
-  // vincular a fera / criar a marionete (HP base = % do HP máximo do
-  // dono). Sem escolha, padrão D.
+  // Ranks de fera/marionete (12/12/2026): só o mestre da mesa concede
+  // a fera/marionete e escolhe o rank ao vincular/criar (HP base = %
+  // do HP máximo do dono). Sem escolha, padrão D. Os controles só
+  // aparecem para role === "mestre" (igual ao Chamado Temporal).
   const [domadorRank, setDomadorRank] = useState<CompanionRank>("D");
   const [marioneteRank, setMarioneteRank] = useState<CompanionRank>("D");
   useEffect(() => {
@@ -1021,7 +1022,7 @@ const nextTurn = usePlatis((s) => s.nextTurn);
                 Juramento (alvo)
               </Button>
             )}
-            {attacker && "classId" in attacker && attacker.classId === "domador" && (() => {
+            {role === "mestre" && attacker && "classId" in attacker && attacker.classId === "domador" && (() => {
               const laco = combatPassiveState.entries.find(
                 (e) => e.characterId === attacker.id && e.id === "class:domador:laco",
               );
@@ -1057,7 +1058,7 @@ const nextTurn = usePlatis((s) => s.nextTurn);
                 </span>
               );
             })()}
-            {attacker && "classId" in attacker && attacker.classId === "mestre-de-marionetes" && (() => {
+            {role === "mestre" && attacker && "classId" in attacker && attacker.classId === "mestre-de-marionetes" && (() => {
               const fio = combatPassiveState.entries.find(
                 (e) => e.characterId === attacker.id && e.id === "class:marionete:fio",
               );

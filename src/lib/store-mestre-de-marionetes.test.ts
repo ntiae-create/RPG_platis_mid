@@ -338,3 +338,35 @@ test("Sombraneco: alvo com imunidade a debuff não consome a Sombraneco (loja, P
   assert.equal(classMarioneteSombranecoReady(api().combatPassiveState, mestre), true);
   assert.match(logText(), /não entrou em Inimigo/);
 });
+
+test("Trava do mestre: jogador não define rank nem cria marionete; o mestre define (loja)", () => {
+  fresh();
+  const mestre = addMestre();
+  addEnemy("Inimigo");
+  api().startCombat();
+
+  // Cheia (rank D semeado). Jogador: definir rank é recusado.
+  const seededMax = puppetMaxHp(mestre);
+  api().setRole("jogador");
+  api().recreateMarionete(mestre, "EX");
+  assert.equal(fioEntry(mestre)?.meta.rank, "D");
+  assert.equal(puppetMaxHp(mestre), seededMax);
+  assert.ok(!logText().includes("Nova Marionete criada"));
+
+  // Mestre da mesa: define o rank normalmente (E, pra cair rápido abaixo).
+  api().setRole("mestre");
+  api().recreateMarionete(mestre, "E");
+  assert.equal(fioEntry(mestre)?.meta.rank, "E");
+  assert.match(logText(), /Nova Marionete criada \(rank E · HP \d+\)/);
+
+  // Depois de perder a marionete, jogador também não cria outra.
+  untilPuppetLost(mestre);
+  api().setRole("jogador");
+  api().recreateMarionete(mestre, "LR");
+  assert.equal(fioEntry(mestre)?.meta.rank, "E");
+  assert.ok(!logText().includes("rank LR"));
+  api().setRole("mestre");
+  api().recreateMarionete(mestre, "LR");
+  assert.equal(fioEntry(mestre)?.meta.rank, "LR");
+  assert.equal(puppetHp(mestre), fioEntry(mestre)?.meta.puppetMaxHp);
+});

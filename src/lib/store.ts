@@ -589,9 +589,9 @@ type AppState = {
   /** Paradoxo Temporal da Rita: salva um aliado com 25% do HP (1x por batalha; o mestre aplica). */
   tryRitaParadoxo: (targetId: string) => void;
   setPaladinoOath: (characterId: string, allyId: string) => void;
-  /** Laço Bestial: o mestre vincula a fera escolhendo o rank (HP base = % do HP máximo do Domador, ceil; padrão D). */
+  /** Laço Bestial: só o mestre da mesa concede a fera e escolhe o rank (HP base = % do HP máximo do Domador, ceil; padrão D). */
   setDomadorBond: (characterId: string, rank?: string) => void;
-  /** Nova Marionete / definir rank (HP cheio): o mestre escolhe o rank (padrão D). */
+  /** Nova Marionete / definir rank (HP cheio): só o mestre da mesa concede e escolhe o rank (padrão D). */
   recreateMarionete: (characterId: string, rank?: string) => void;
   assimilateTarget: (doppelId: string, targetId: string) => void;
   startWorldBossCombat: (bossId: string, level: number) => void;
@@ -4164,14 +4164,15 @@ export const usePlatis = create<AppState>()(
         });
       },
 
-      // Domador — Laço Bestial por rank (12/12/2026): o mestre vincula
-      // a fera escolhendo o rank (HP base = % do HP máximo do Domador,
-      // ceil; sem escolha, padrão D). A fera tem HP próprio: os 20%
-      // compartilhados saem dele e o +2 AGI vale enquanto ela vive.
-      // Vincular outra só depois que a atual cai (volta cheia; descarta
-      // uma Fúria ainda ativa).
+      // Domador — Laço Bestial por rank (12/12/2026): só o mestre da
+      // mesa concede a fera e escolhe o rank (HP base = % do HP máximo
+      // do Domador, ceil; sem escolha, padrão D). A fera tem HP
+      // próprio: os 20% compartilhados saem dele e o +2 AGI vale
+      // enquanto ela vive. Vincular outra só depois que a atual cai
+      // (volta cheia; descarta uma Fúria ainda ativa).
       setDomadorBond: (characterId, rank) => {
         const s = get();
+        if (s.role !== "mestre") return;
         const ch = s.characters[characterId];
         if (!ch || ch.classId !== "domador") return;
         const st = { ...s.combatPassiveState, entries: s.combatPassiveState.entries.map((e) => ({ ...e, meta: { ...e.meta } })) };
@@ -4190,6 +4191,7 @@ export const usePlatis = create<AppState>()(
       // ainda pronta.
       recreateMarionete: (characterId, rank) => {
         const s = get();
+        if (s.role !== "mestre") return;
         const ch = s.characters[characterId];
         if (!ch || ch.classId !== "mestre-de-marionetes") return;
         const st = { ...s.combatPassiveState, entries: s.combatPassiveState.entries.map((e) => ({ ...e, meta: { ...e.meta } })) };
