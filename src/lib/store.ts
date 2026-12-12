@@ -127,7 +127,7 @@ import {
   type WorldBossSkill,
 } from "@/data/world";
 import { createCharacter, finalStats, makeEmptySkills, skillSlots } from "./stats";
-import { applyDamage, resolveAttack, resolveEnemyAttack, type CombatKind } from "./combat";
+import { applyDamage, attackCrit, resolveAttack, resolveEnemyAttack, type CombatKind } from "./combat";
 import {
   ARENA_COLS,
   ARENA_ROWS,
@@ -4021,11 +4021,40 @@ export const usePlatis = create<AppState>()(
                   bossLevel.stats.int > targetStats.int);
             }
 
-            const critical =
-              attackerRoll === 20 ? 3 : attackerRoll >= 15 ? 2 : 1;
+            // Crítico de habilidade (Jota, 12/12/2026): skill do
+            // Boss tem teto 2x e skill com crítico próprio/multi-hit
+            // (ex.: Fome que Avança, Garras Rachadoras) não critica.
+            // Ataque básico do Boss continua ×2/×3. A skill do Boss
+            // não tem `type` nos dados — é ofensiva por definição.
+            const bossCrit = attackCrit(
+              attackerRoll,
+              skillExecution
+                ? {
+                    type: "ataque",
+                    name: skillExecution.skill.name,
+                    description: skillExecution.skill.description,
+                  }
+                : null,
+            );
+            const critical = bossCrit.mult;
+            const criticalText = !hit
+              ? ""
+              : critical > 1
+                ? ` (crítico ×${critical})`
+                : bossCrit.block && attackerRoll >= 15
+                  ? bossCrit.block === "critico-proprio"
+                    ? " (habilidade já tem crítico próprio — não critica)"
+                    : " (habilidade causa dano mais de uma vez — não critica)"
+                  : "";
 
+            // Dano de skill = máximo do atributo, sem rolagem (Jota,
+            // 12/12/2026): skill do Boss causa attackPower cheio;
+            // ataque básico do Boss continua rolando o dado. O
+            // efeito da skill já foi aplicado acima (skillExecution).
             const damage = hit
-              ? Math.max(1, rollDie(Math.max(1, attackPower))) * critical
+              ? (skillExecution
+                  ? Math.max(1, attackPower)
+                  : Math.max(1, rollDie(Math.max(1, attackPower)))) * critical
               : 0;
 
             const confrontationText =
@@ -4117,10 +4146,10 @@ export const usePlatis = create<AppState>()(
               kind: hit ? ("hit" as const) : ("miss" as const),
               text: skillExecution
                 ? hit
-                  ? `O World Boss usa ${skillExecution.skill.name} em ${target.name} e causa ${damage} de dano.${confrontationText}`
+                  ? `O World Boss usa ${skillExecution.skill.name} em ${target.name} e causa ${damage} de dano${criticalText}.${confrontationText}`
                   : `O World Boss usa ${skillExecution.skill.name}, mas erra ${target.name}.${confrontationText}`
                 : hit
-                  ? `O World Boss ataca ${target.name} e causa ${damage} de dano.${confrontationText}`
+                  ? `O World Boss ataca ${target.name} e causa ${damage} de dano${criticalText}.${confrontationText}`
                   : `O World Boss erra o ataque contra ${target.name}.${confrontationText}`,
             };
 
@@ -7046,6 +7075,12 @@ export const usePlatis = create<AppState>()(
           "raceId" in atk && atk.classId === "assassino"
             ? classAssassinIsStealth(s.combatPassiveState, atk.id)
             : false;
+        // Dano de skill = máximo do atributo, sem rolagem (Jota,
+        // 12/12/2026): o resolver precisa saber que é skill — comum
+        // aprovada ou de kit. Antes o PvE nem recebia a skill (rolava
+        // o dado como básico) e a skill de kit também rolava.
+        const resolverSkill =
+          skill && skill.status === "approved" ? skill : (kitSkillForGuard ?? null);
         const res = "raceId" in atk && "raceId" in def
           ? resolveAttack({
               attacker: atk,
@@ -7053,7 +7088,7 @@ export const usePlatis = create<AppState>()(
               kind,
               bardoId: harmonyBardoId,
               statusEffects: s.combatStatusEffects,
-              skill: skill && skill.status === "approved" ? skill : null,
+              skill: resolverSkill,
               allyNearby,
               passiveState: s.combatPassiveState,
               fromStealth: assassinFromStealth,
@@ -7064,6 +7099,7 @@ export const usePlatis = create<AppState>()(
               attacker: atk,
               defender: def,
               kind,
+              skill: resolverSkill,
               statusEffects: s.combatStatusEffects,
               fromStealth: assassinFromStealth,
               attackerPos: assassinAtkPos,

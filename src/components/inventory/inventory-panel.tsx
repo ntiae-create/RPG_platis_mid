@@ -6,6 +6,15 @@ import { NegotiationsPanel } from "@/components/trade/negotiations-panel";
 
 const EQUIP = ["arma", "armadura", "botas", "reliquia", "colar"] as const;
 
+/** Bônus de atributo do item, ex.: "+4 ATK · +3 DEF". Vazio se não tiver. */
+function bonusText(bonus: Partial<Record<StatKey, number>> | undefined): string {
+  if (!bonus) return "";
+  return (Object.entries(bonus) as [StatKey, number][])
+    .filter(([, v]) => v !== 0)
+    .map(([k, v]) => `${v > 0 ? "+" : ""}${v} ${STAT_LABELS[k]}`)
+    .join(" · ");
+}
+
 export function InventoryPanel() {
   const ch = usePlatis((s) => (s.selfId ? s.characters[s.selfId] : null));
   const buy = usePlatis((s) => s.buyMysteryBox);
@@ -32,7 +41,7 @@ export function InventoryPanel() {
           {EQUIP.map((k) => (
             <li key={k} className="flex justify-between rounded-md bg-raised px-3 py-2 text-sm">
               <span className="capitalize text-muted">{k}</span>
-              <div className="flex items-center gap-2"><span>{ch.equipment[k]?.name ?? "—"}</span>{ch.equipment[k] && <Button size="sm" variant="outline" onClick={() => unequip(k)}>Tirar</Button>}</div>
+              <div className="flex items-center gap-2"><span>{ch.equipment[k]?.name ?? "—"}{bonusText(ch.equipment[k]?.bonus) && <span className="ml-1 text-[11px] text-est">{bonusText(ch.equipment[k]?.bonus)}</span>}</span>{ch.equipment[k] && <Button size="sm" variant="outline" onClick={() => unequip(k)}>Tirar</Button>}</div>
             </li>
           ))}
         </ul>
@@ -69,6 +78,7 @@ export function InventoryPanel() {
               <div>
                 <div className="text-sm">{it.name}</div>
                 <div className="text-[11px] text-muted">{it.desc}</div>
+                {bonusText(it.bonus) && <div className="text-[11px] text-est">{bonusText(it.bonus)} ao equipar</div>}
               </div>
               <div className="flex items-center gap-2">
                 <>{it.effect?.match(/^potion:(hp|mp|est|san):(\d+)$/i) && <Button size="sm" variant="secondary" onClick={() => useItem(it.id)}>Usar</Button>}
@@ -123,6 +133,7 @@ export function InventoryPanel() {
               <div>
                 <div className="text-sm">{it.name} <span className="text-[10px] text-muted">{it.rarity}</span></div>
                 <div className="text-[11px] text-muted">{it.desc}</div>
+                {bonusText(it.bonus) && <div className="text-[11px] text-est">{bonusText(it.bonus)} ao equipar</div>}
                 <div className="text-[11px]">B{it.priceCurrency?.bronze ?? 0} · S{it.priceCurrency?.silver ?? it.price ?? 0} · G{it.priceCurrency?.gold ?? 0} · P{it.priceCurrency?.platinum ?? 0}{it.slot ? " · " + it.slot : ""}</div>
               </div>
               <Button

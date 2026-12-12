@@ -254,6 +254,130 @@ export function counterAttackAvailable(attackerRoll: number, defenderRoll: numbe
   return defenderRoll > 13 && attackerRoll < 8;
 }
 
+/**
+ * Dano de skill (decisão do Jota, 12/12/2026): "o dano é baseado no
+ * tipo de ataque. Se for físico, ATK, se for mágico ATK MGC. Só que
+ * não rola o dado, é o dano máximo + efeito." Skill ofensiva
+ * (ataque/ataque-magico, comum ou de kit) causa o valor cheio do
+ * atributo como dano base — sem dado de dano e sem o +2 antigo —
+ * mais o efeito da skill (status, commandText, kit), que continua
+ * como está. Ataque básico continua rolando o dado. Crítico de
+ * habilidade tem teto 2x e skill com crítico próprio ou multi-hit
+ * não critica (regra logo abaixo).
+ */
+export function isOffensiveSkill(skill?: { type?: Skill["type"] } | null): boolean {
+  return skill?.type === "ataque" || skill?.type === "ataque-magico";
+}
+
+/**
+ * Crítico de habilidade (decisão do Jota, 12/12/2026): "O máximo de
+ * crítico de habilidades é 2x. Mas se a habilidade já tiver um
+ * crítico ou algo que cause mais dano do que uma vez, então ele não
+ * crita."
+ *
+ * - Skill ofensiva: multiplicador de crítico no máximo 2 (D20 20
+ *   vira ×2, não ×3). Ataque básico e contra-ataque continuam
+ *   ×2/×3 como antes.
+ * - Skill com crítico próprio ou que causa dano mais de uma vez
+ *   (multi-hit) não critica de jeito nenhum.
+ *
+ * Não há campo nos dados marcando isso — skill comum (criada pelo
+ * player e aprovada pelo mestre), skill de kit e skill de World
+ * Boss só têm nome/descrição (e commandText, na comum). A detecção
+ * lê esses textos, sem acento/caixa:
+ * - crítico próprio: "crit..." no nome/descrição/commandText
+ *   (ex.: Chamas Críticas do Hilak);
+ * - multi-hit: "duplo/dupla", "dois/três/N golpes|ataques|acertos",
+ *   "golpes|ataques consecutivos", "acerta N vezes", "multi-hit"
+ *   (ex.: Jogo do Dedão do Carrara — "3 golpes"; Fome que Avança do
+ *   Wendigo — "Golpe duplo... Dois ataques consecutivos"; Garras
+ *   Rachadoras do Fenrir — "dois golpes consecutivos"), ou
+ *   commandText com 2+ dados de dano em colchetes (ex.:
+ *   "/explosão [4d5] /combustão [4d5]" — duas instâncias de dano).
+ * Um único dado extra (ex.: "[4d12]", ou o 1d12 na descrição do
+ * Corte Aéreo/Colapso) NÃO bloqueia: é o "+ efeito", que soma
+ * depois sem ser multiplicado pelo crítico. Área sozinha também
+ * não bloqueia. Se o Jota discordar de algum caso, ajustar é mexer
+ * nos padrões abaixo.
+ */
+export type SkillCritBlock = "critico-proprio" | "multi-hit";
+
+/** O que os resolvedores precisam saber da skill (comum, kit ou Boss). */
+export type SkillCritInfo = {
+  type?: Skill["type"];
+  name?: string;
+  description?: string;
+  commandText?: string;
+};
+
+function normalizeSkillText(text: string): string {
+  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
+export function skillCritBlock(skill?: SkillCritInfo | null): SkillCritBlock | null {
+  if (!skill) return null;
+  const text = normalizeSkillText(
+    [skill.name ?? "", skill.description ?? "", skill.commandText ?? ""].join(" "),
+  );
+  if (/\bcrit/.test(text)) return "critico-proprio";
+  const diceBrackets = (skill.commandText?.match(/\[\d+d\d+\]/g) ?? []).length;
+  if (
+    diceBrackets >= 2 ||
+    /\bdupl[oa]\b/.test(text) ||
+    /\b(dois|duas|tres|quatro|cinco|seis|\d+)\s+(golpes|ataques|acertos)\b/.test(text) ||
+    /\b(golpes|ataques)\s+consecutivos\b/.test(text) ||
+    /\b(acerta|atinge|golpeia)\s+(\d+|duas|tres|quatro|cinco)\s+vezes\b/.test(text) ||
+    /\bmulti-?hit\b/.test(text)
+  ) {
+    return "multi-hit";
+  }
+  return null;
+}
+
+/**
+ * Multiplicador de crítico do ataque já com a regra da habilidade:
+ * básico (sem skill ofensiva) = critMult puro; skill ofensiva =
+ * teto 2x, ou 1 se ela já tiver crítico próprio/multi-hit.
+ */
+export function attackCrit(
+  roll: number,
+  skill?: SkillCritInfo | null,
+  extremist = false,
+): { mult: number; block: SkillCritBlock | null; capped: boolean } {
+  const base = critMult(roll, extremist);
+  if (!isOffensiveSkill(skill)) return { mult: base, block: null, capped: false };
+  const block = skillCritBlock(skill);
+  if (block) return { mult: 1, block, capped: false };
+  const mult = Math.min(base, 2);
+  return { mult, block: null, capped: mult < base };
+}
+
+/** Nota do crítico para o log (null quando não há o que registrar). */
+function critNote(
+  crit: ReturnType<typeof attackCrit>,
+  roll: number,
+  extremist = false,
+): string | null {
+  if (crit.block) {
+    // Só registra quando a rolagem critaria — sem ruído no log.
+    if (critMult(roll, extremist) <= 1) return null;
+    return crit.block === "critico-proprio"
+      ? "Habilidade já tem crítico próprio — não critica"
+      : "Habilidade causa dano mais de uma vez — não critica";
+  }
+  if (crit.mult === 3) return "Crítico ×3 (20)";
+  if (crit.mult === 2) {
+    if (crit.capped) return "Crítico ×2 (habilidade — teto 2x)";
+    return extremist ? "Crítico EXTREMISTA ×2" : "Crítico ×2 (15–19)";
+  }
+  return null;
+}
+
+function skillDamageNote(kind: CombatKind, sides: number): string {
+  const label = kind === "magical" ? "ATK MGC" : "ATK";
+  return `Habilidade ofensiva: dano máximo ${label} ${sides} (sem rolagem) + efeito`;
+}
+
 /** Nota + log do contra-ataque aberto, com as duas rolagens. */
 function counterAvailableLog(
   defenderName: string,
@@ -270,6 +394,15 @@ export function resolveEnemyAttack(opts: {
   attacker: Character | CombatEnemy;
   defender: Character | CombatEnemy;
   kind: CombatKind;
+  /**
+   * Skill usada (comum ou de kit), quando houver. Skill ofensiva
+   * causa o dano máximo do atributo, sem rolagem (Jota, 12/12/2026)
+   * — antes este resolver nem recebia a skill e o PvE rolava o dado
+   * como ataque básico, diferente do PvP. Nome/descrição/commandText
+   * alimentam a regra do crítico de habilidade (teto 2x; crítico
+   * próprio/multi-hit não critica).
+   */
+  skill?: SkillCritInfo | null;
   statusEffects?: StatusEffectInstance[];
   attackerRoll?: number;
   defenderRoll?: number;
@@ -442,10 +575,22 @@ export function resolveEnemyAttack(opts: {
     }
   }
 
-  const mult = hit ? critMult(attackerRoll) : 1;
+  // Crítico de habilidade (Jota, 12/12/2026): skill ofensiva tem
+  // teto 2x e skill com crítico próprio/multi-hit não critica.
+  // Ataque básico continua ×2/×3.
+  const crit = attackCrit(attackerRoll, opts.skill);
+  const mult = hit ? crit.mult : 1;
+  if (hit) {
+    const note = critNote(crit, attackerRoll);
+    if (note) notes.push(note);
+  }
   const sides = Math.max(1, opts.kind === "magical" ? aStats.atkMgc : aStats.atk);
-  const damageDie = hit ? rollDie(sides) : 0;
+  // Dano de skill = máximo do atributo, sem rolagem (Jota,
+  // 12/12/2026); ataque básico continua rolando o dado.
+  const offensiveSkill = isOffensiveSkill(opts.skill);
+  const damageDie = hit ? (offensiveSkill ? sides : rollDie(sides)) : 0;
   let damage = hit ? Math.round(damageDie * mult) : 0;
+  if (hit && offensiveSkill) notes.push(skillDamageNote(opts.kind, sides));
 
   // Assassino — Ponto Fraco (PvE): +25% pelas costas ou em
   // Furtividade, mesmo gancho do PvP (antes não existia neste
@@ -809,7 +954,10 @@ export function resolveAttack(opts: {
   kind: CombatKind;
   /** Id do Bardo aliado vivo, quando houver (a Harmonia vive nele). */
   bardoId?: string | null;
-  skill?: Skill | null;
+  /** Skill usada (comum ou de kit); ofensiva causa dano máximo, sem
+   * rolagem, e o crítico dela tem teto 2x (crítico próprio/multi-hit
+   * não critica — nome/descrição/commandText alimentam a detecção). */
+  skill?: SkillCritInfo | null;
   attackerRoll?: number;
   defenderRoll?: number;
   fromStealth?: boolean;
@@ -1035,9 +1183,15 @@ export function resolveAttack(opts: {
 
   const extremist =
     aClass?.id === "bufao" && opts.attacker.current.hp <= aStats.hp * 0.25;
-  const mult = hit ? critMult(attackerRoll, extremist) : 1;
-  if (mult === 3) notes.push("Crítico ×3 (20)");
-  else if (mult === 2) notes.push(extremist ? "Crítico EXTREMISTA ×2" : "Crítico ×2 (15–19)");
+  // Crítico de habilidade (Jota, 12/12/2026): skill ofensiva tem
+  // teto 2x e skill com crítico próprio/multi-hit não critica —
+  // nem o EXTREMISTA fura o teto/bloqueio. Básico continua ×2/×3.
+  const crit = attackCrit(attackerRoll, opts.skill, extremist);
+  const mult = hit ? crit.mult : 1;
+  if (hit) {
+    const note = critNote(crit, attackerRoll, extremist);
+    if (note) notes.push(note);
+  }
 
   let sides =
     opts.kind === "magical" ? Math.max(1, aStats.atkMgc) : Math.max(1, aStats.atk);
@@ -1059,10 +1213,13 @@ export function resolveAttack(opts: {
   let replacedInversaoTargetId: string | null = null;
 
   if (hit) {
-    if (opts.skill && (opts.skill.type === "ataque" || opts.skill.type === "ataque-magico")) {
-      damageDie = rollDie(sides);
-      damage = 2 + damageDie;
-      notes.push(`Habilidade ofensiva: 2 + D${sides} = ${damage}`);
+    if (isOffensiveSkill(opts.skill)) {
+      // Dano de skill = máximo do atributo, sem rolagem e sem o +2
+      // antigo (Jota, 12/12/2026). O efeito da skill soma depois
+      // (status/commandText/kit, na loja).
+      damageDie = sides;
+      damage = sides;
+      notes.push(skillDamageNote(opts.kind, sides));
     } else {
       damageDie = rollDie(sides);
       damage = damageDie;
