@@ -5,8 +5,9 @@
  * então ele não crita."
  *
  * - Skill ofensiva: crítico no máximo ×2 (D20 20 vira ×2, não ×3).
- * - Skill com crítico próprio (ex.: Chamas Críticas do Hilak) ou
- *   multi-hit (ex.: Jogo do Dedão do Carrara, 3 golpes) não critica.
+ * - Skill com crítico próprio (ex.: Chamas Críticas do Hilak;
+ *   Batata Quente do Carrara, dano = turno ×3) ou multi-hit
+ *   (ex.: Jogo do Dedão do Carrara, 3 golpes) não critica.
  * - Ataque básico continua ×2 (15–19) / ×3 (20).
  * - Detecção lê nome/descrição/commandText (não há campo nos dados).
  *
@@ -182,6 +183,36 @@ test("PvP: Jogo do Dedão (multi-hit, 3 golpes) não critica nem em D20 20", () 
   );
 });
 
+test("PvP/PvE: Batata Quente (crítico próprio de 3x) não critica nem em D20 20", () => {
+  const attacker = charWith("Carrara", { atkMgc: 14 });
+  const defender = charWith("Defensor", { res: 0, hp: 500 });
+  const batata = kitSkill(carraraKit, "carrara-batata-quente");
+
+  const pvp = resolveAttack({
+    attacker, defender, kind: "magical",
+    skill: batata, attackerRoll: 20, defenderRoll: 1,
+  });
+  assert.equal(pvp.hit, true);
+  assert.equal(pvp.critMult, 1);
+  assert.equal(pvp.damage, 14, "ATK MGC cheio, sem multiplicador de D20");
+  assert.ok(
+    pvp.notes.some((n) => /já tem crítico próprio/i.test(n)),
+    pvp.notes.join(" | "),
+  );
+  assert.ok(
+    !pvp.log.some((entry) => entry.kind === "crit"),
+    "log não pode sugerir crítico que não houve",
+  );
+
+  const enemy = enemyWith("Alvo", { res: 0 });
+  const pve = resolveEnemyAttack({
+    attacker, defender: enemy, kind: "magical",
+    skill: batata, attackerRoll: 20, defenderRoll: 1,
+  });
+  assert.equal(pve.critMult, 1);
+  assert.equal(pve.damage, 14);
+});
+
 test("PvE: crítico próprio e multi-hit também não criticam", () => {
   const attacker = charWith("Atacante", { atk: 17, atkMgc: 14 });
   const enemy = enemyWith("Alvo", { def: 0, res: 0 });
@@ -212,6 +243,16 @@ test("detecção: exemplos reais do jogo", () => {
     skillCritBlock(skill("ataque", { description: "Causa dano crítico ao alvo." })),
     "critico-proprio",
   );
+  // Multiplicador de dano no efeito = crítico próprio (Batata Quente ×3)
+  assert.equal(skillCritBlock(kitSkill(carraraKit, "carrara-batata-quente")), "critico-proprio");
+  assert.equal(
+    skillCritBlock(skill("ataque-magico", { description: "Explode causando dano = turno ×3." })),
+    "critico-proprio",
+  );
+  assert.equal(
+    skillCritBlock(skill("ataque", { description: "Causa dano x2 no alvo." })),
+    "critico-proprio",
+  );
   // Multi-hit
   assert.equal(skillCritBlock(kitSkill(carraraKit, "carrara-jogo-dedao")), "multi-hit");
   assert.equal(skillCritBlock(bossSkill("wendigo", "Fome que Avança")), "multi-hit");
@@ -224,8 +265,25 @@ test("detecção: exemplos reais do jogo", () => {
   // Crita normalmente (com teto 2x): um dado extra é o "+ efeito"
   assert.equal(skillCritBlock(kitSkill(aylesKit, "ayles-corte-aereo")), null);
   assert.equal(skillCritBlock(kitSkill(ritaKit, "rita-colapso-eixo-temporal")), null);
-  assert.equal(skillCritBlock(kitSkill(carraraKit, "carrara-batata-quente")), null);
   assert.equal(skillCritBlock(kitSkill(carraraKit, "carrara-plop")), null);
+  // Dimensão de área ("3×3", "40 x 40") e "Nx por batalha" (uso)
+  // não são multiplicação de dano — não bloqueiam
+  assert.equal(
+    skillCritBlock(skill("ataque-magico", { description: "Zona 3×3. Todos dentro são presos." })),
+    null,
+  );
+  assert.equal(
+    skillCritBlock(skill("ataque-magico", { description: "Área de 40 x 40 ao redor do alvo." })),
+    null,
+  );
+  assert.equal(
+    skillCritBlock(skill("ataque-magico", { description: "Explosão em área 5 × 5." })),
+    null,
+  );
+  assert.equal(
+    skillCritBlock(skill("ataque", { description: "Troca de lugar com o alvo, até 3x por combate (1x por batalha)." })),
+    null,
+  );
   assert.equal(
     skillCritBlock(skill("ataque-magico", { commandText: "/explosão [4d12]" })),
     null,

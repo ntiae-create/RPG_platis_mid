@@ -286,7 +286,15 @@ export function isOffensiveSkill(skill?: { type?: Skill["type"] } | null): boole
  * Boss só têm nome/descrição (e commandText, na comum). A detecção
  * lê esses textos, sem acento/caixa:
  * - crítico próprio: "crit..." no nome/descrição/commandText
- *   (ex.: Chamas Críticas do Hilak);
+ *   (ex.: Chamas Críticas do Hilak), ou multiplicação de dano
+ *   escrita no efeito — "×N"/"xN" com N ≥ 2 (ex.: Batata Quente
+ *   do Carrara, "explode causando dano = turno ×3"). Princípio do
+ *   Jota (12/12/2026): "o 'x' indica que é multiplicado, e só
+ *   ocorre a multiplicação de dano no crítico" — então qualquer
+ *   habilidade que multiplique o dano já tem o crítico dela e não
+ *   critica no D20. "x" que não é multiplicação de dano não
+ *   conta: dimensão de área ("3×3", "40 x 40") e usos
+ *   ("1x/3x por batalha/combate") ficam de fora;
  * - multi-hit: "duplo/dupla", "dois/três/N golpes|ataques|acertos",
  *   "golpes|ataques consecutivos", "acerta N vezes", "multi-hit"
  *   (ex.: Jogo do Dedão do Carrara — "3 golpes"; Fome que Avança do
@@ -320,6 +328,16 @@ export function skillCritBlock(skill?: SkillCritInfo | null): SkillCritBlock | n
     [skill.name ?? "", skill.description ?? "", skill.commandText ?? ""].join(" "),
   );
   if (/\bcrit/.test(text)) return "critico-proprio";
+  // Multiplicação de dano no efeito ("dano = turno ×3", "dano x2") é
+  // crítico próprio: dano só é multiplicado em crítico (Jota). Antes
+  // do teste, tira dimensões de área ("3×3", "40 x 40" — número dos
+  // dois lados do ×/x), que não são multiplicação de dano. Usos
+  // ("1x/3x por batalha") também não entram: o x vem colado no
+  // número de usos, sem número multiplicando depois.
+  const semDimensoes = text.replace(/\d+\s*[×x]\s*\d+/g, " ");
+  if (/×\s*[2-9]/.test(semDimensoes) || /(?:^|\s)x\s*[2-9]\b/.test(semDimensoes)) {
+    return "critico-proprio";
+  }
   const diceBrackets = (skill.commandText?.match(/\[\d+d\d+\]/g) ?? []).length;
   if (
     diceBrackets >= 2 ||
