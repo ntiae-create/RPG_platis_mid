@@ -1003,12 +1003,105 @@ function bossEntities(): MapEntity[] {
     kind: "boss" as const,
     name: b.name,
     continentId: b.continentId,
-    layer: 0,
+    // Layer 1 = grade do continente (2000x3000), onde o jogador
+    // anda. Era 0, e o gatilho de proximidade exigia a mesma layer
+    // do movimento (1, ou 2/3 no zoom) — nunca disparava.
+    layer: 1,
     x: 400 + (hash(b.id) % 1200),
     y: 500 + (hash(b.id + "y") % 2000),
     hp: 120 + b.bonusPct,
     hpMax: 120 + b.bonusPct,
   }));
+}
+
+/**
+ * Garante as entidades dos Bosses mundiais na lista. Save antigo
+ * pode ter entities sem nenhum Boss (antes eles só eram semeados
+ * se a lista estivesse completamente vazia) — sem entidade, o
+ * Boss nem aparece no mapa e a proximidade nunca dispara.
+ */
+function withBossEntities(entities: MapEntity[]): MapEntity[] {
+  const present = new Set(entities.map((e) => e.id));
+  const missing = bossEntities().filter((e) => !present.has(e.id));
+  return missing.length ? [...missing, ...entities] : entities;
+}
+
+/**
+ * Fim da Boss fight (12/12/2026): antes não havia saída — vitória
+ * e derrota não encerravam o combate e o endCombat era bloqueado
+ * no modo world-boss, prendendo a party em combatActive para
+ * sempre. Agora vitória (Boss a 0 HP), derrota (todos os players
+ * a 0 HP) e o encerramento manual do mestre fecham a luta.
+ */
+function worldBossOutcome(s: AppState): "vitoria" | "derrota" | null {
+  const combat = s.worldBossCombat;
+  if (!combat || !s.combatActive || s.combatMode !== "world-boss") return null;
+  if (combat.current.hp <= 0) return "vitoria";
+  const playerIds = combat.turnOrder.filter((id) => id !== "world-boss");
+  if (
+    playerIds.length > 0 &&
+    playerIds.every((id) => (s.characters[id]?.current.hp ?? 0) <= 0)
+  ) {
+    return "derrota";
+  }
+  return null;
+}
+
+function worldBossName(s: AppState): string {
+  const bossId = s.worldBossCombat?.bossId;
+  return (
+    BOSSES.find((b) => b.id === bossId)?.name ??
+    WORLD_BOSS_DETAILS.find((b) => b.id === bossId)?.creatureType ??
+    "Boss mundial"
+  );
+}
+
+function worldBossEndPatch(s: AppState, message: string): Partial<AppState> {
+  return {
+    combatActive: false,
+    combatMode: "normal",
+    worldBossCombat: null,
+    combatParticipants: [],
+    combatXpParticipants: [],
+    combatOrder: [],
+    combatTurnIndex: 0,
+    combatRound: 0,
+    attackerId: null,
+    combatEnemies: {},
+    combatPositions: {},
+    combatMovement: {},
+    combatAirborne: {},
+    combatStatusEffects: [],
+    combatPassiveState: emptyPassiveState(),
+    ritaBattle: null,
+    combatTurnSnapshots: {},
+    defenderId: null,
+    pendingCounter: null,
+    combatLog: [
+      { id: uid("lg"), at: Date.now(), kind: "system" as const, text: message },
+      ...s.combatLog,
+    ].slice(0, 80),
+  };
+}
+
+/** Se a Boss fight já acabou (vitória/derrota), aplica o fim e retorna true. */
+function finishWorldBossIfEnded(
+  get: () => AppState,
+  set: (patch: Partial<AppState>) => void,
+): boolean {
+  const s = get();
+  const outcome = worldBossOutcome(s);
+  if (!outcome) return false;
+  const name = worldBossName(s);
+  set(
+    worldBossEndPatch(
+      s,
+      outcome === "vitoria"
+        ? `Boss mundial derrotado: ${name}. Combate encerrado.`
+        : `Todos os jogadores caíram diante de ${name}. Combate encerrado.`,
+    ),
+  );
+  return true;
 }
 
 function hash(s: string) {
@@ -1819,7 +1912,7 @@ export const usePlatis = create<AppState>()(
           slots,
           masterId,
           selfId: asSelf ? ch.id : s.selfId,
-          entities: s.entities.length ? entities : [...bossEntities(), ...entities],
+          entities: withBossEntities(entities),
         });
       },
 
@@ -2158,12 +2251,22 @@ export const usePlatis = create<AppState>()(
           }
         }
 
+        // Boss mundial (desenho do Jota, 12/12/2026): entrar na
+        // área de proximidade de 40x40 do Boss (20 casas para cada
+        // lado, na grade do continente) dispara a Boss fight. Só na
+        // entrada da área — andar lá dentro não re-dispara; sair e
+        // reentrar dispara de novo. A layer não entra na conta: o
+        // Boss vive na grade do continente e aparece em qualquer
+        // zoom (a renderização já ignorava a layer para Boss).
+        // Exigir entity.layer === layer atual era o bug: a
+        // entidade nascia na layer 0 e o movimento só acontece com
+        // continente aberto (layer 1, ou 2/3 no zoom), então a
+        // condição nunca era verdadeira e a luta nunca começava.
         const reachedBoss = !s.combatActive
           ? s.entities.find((entity) => {
               if (
                 entity.kind !== "boss" ||
-                entity.continentId !== s.continentId ||
-                entity.layer !== s.layer
+                entity.continentId !== s.continentId
               ) return false;
 
               const insideNow =
@@ -2187,10 +2290,9 @@ export const usePlatis = create<AppState>()(
         });
 
         if (reachedBoss) {
-          get().startWorldBossCombat(
-            reachedBoss.id.replace(/^boss-/, ""),
-            12,
-          );
+          const bossId = reachedBoss.id.replace(/^boss-/, "");
+          const bossDef = BOSSES.find((b) => b.id === bossId);
+          get().startWorldBossCombat(bossId, bossDef?.levelStart ?? 12);
         }
 
         set({
@@ -2499,6 +2601,9 @@ export const usePlatis = create<AppState>()(
       },
 
       startWorldBossCombat: (bossId, level) => {
+        // Não atropela um combate em andamento (a proximidade já
+        // checa; o botão manual do duo também passa por aqui).
+        if (get().combatActive) return;
         const boss = WORLD_BOSS_DETAILS.find((item) => item.id === bossId);
         if (!boss) return;
 
@@ -2599,6 +2704,9 @@ export const usePlatis = create<AppState>()(
       },
 
       nextWorldBossTurn: (requestedSkillName, requestedTargetId) => {
+        // Vitória/derrota encerram a Boss fight (antes a luta
+        // ficava presa em combatActive para sempre).
+        if (finishWorldBossIfEnded(get, set)) return;
         const s = get();
         const combat = s.worldBossCombat;
         const executingMasterAction = Boolean(
@@ -4006,6 +4114,8 @@ export const usePlatis = create<AppState>()(
 
       worldBossMasterAction: (skillName, targetId) => {
 
+        if (finishWorldBossIfEnded(get, set)) return;
+
         const s = get();
 
         const combat = s.worldBossCombat;
@@ -4032,6 +4142,7 @@ export const usePlatis = create<AppState>()(
 
 
       worldBossAttack: (characterId) => {
+        if (finishWorldBossIfEnded(get, set)) return;
         const s = get();
         const combat = s.worldBossCombat;
 
@@ -4133,6 +4244,10 @@ export const usePlatis = create<AppState>()(
 
         if (nextHp > 0) {
           get().nextWorldBossTurn();
+        } else {
+          // Boss caiu: vitória encerra a Boss fight (antes só não
+          // avançava o turno e o combate ficava preso).
+          finishWorldBossIfEnded(get, set);
         }
       },
 
@@ -6292,7 +6407,18 @@ export const usePlatis = create<AppState>()(
       endCombat: () => {
         const s = get();
         if (s.role !== "mestre") return;
-        if (s.combatMode === "world-boss") return;
+        if (s.combatMode === "world-boss") {
+          // Boss fight: o mestre pode encerrar manualmente (antes
+          // era bloqueado aqui e a luta não tinha saída nenhuma —
+          // nem vitória nem derrota encerravam o combate).
+          set(
+            worldBossEndPatch(
+              s,
+              `O mestre encerrou a Boss fight contra ${worldBossName(s)}.`,
+            ),
+          );
+          return;
+        }
 
         // Necromante/Invocador/Artífice: temporários são varridos —
         // somem no fim do combate (não voltam para a lista de NPCs
@@ -9449,6 +9575,17 @@ export const usePlatis = create<AppState>()(
       name: "rpg-platis-v1",
       version: SAVE_VERSION,
       storage: persistStorage,
+      merge: (persisted, current) => {
+        const saved = (persisted ?? {}) as Partial<AppState>;
+        return {
+          ...current,
+          ...saved,
+          // Save antigo pode não ter as entidades dos Bosses
+          // mundiais; sem elas o Boss nem aparece no mapa e a
+          // proximidade de 40x40 nunca dispara a Boss fight.
+          entities: withBossEntities(saved.entities ?? current.entities),
+        };
+      },
       partialize: (s) => ({
         shopCatalog: s.shopCatalog,
         version: s.version,
