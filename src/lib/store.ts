@@ -997,6 +997,36 @@ function demoParty(): Character[] {
   return [kael, lyra, rusk];
 }
 
+/**
+ * Área de perigo do Boss mundial (desenho do Jota, 12/12/2026):
+ * quadrado de 20x20 ao redor do Boss — 10 casas para cada lado
+ * na grade de exploração, borda incluída. Entrar nessa área
+ * andando dispara a Boss fight (moveSelf), e o mapa pinta a
+ * mesma área em vermelho translúcido (continent-grid). Gatilho
+ * e desenho usam esta constante e estes limites para nunca
+ * dessincronizarem. (Era 40x40; o Jota achou muita coisa.)
+ */
+export const WORLD_BOSS_DANGER_RADIUS = 10;
+
+export function worldBossDangerBounds(bossX: number, bossY: number) {
+  return {
+    minX: bossX - WORLD_BOSS_DANGER_RADIUS,
+    maxX: bossX + WORLD_BOSS_DANGER_RADIUS,
+    minY: bossY - WORLD_BOSS_DANGER_RADIUS,
+    maxY: bossY + WORLD_BOSS_DANGER_RADIUS,
+  };
+}
+
+export function insideWorldBossDangerArea(
+  bossX: number,
+  bossY: number,
+  x: number,
+  y: number,
+): boolean {
+  const b = worldBossDangerBounds(bossX, bossY);
+  return x >= b.minX && x <= b.maxX && y >= b.minY && y <= b.maxY;
+}
+
 function bossEntities(): MapEntity[] {
   return BOSSES.map((b) => ({
     id: `boss-${b.id}`,
@@ -2252,8 +2282,10 @@ export const usePlatis = create<AppState>()(
         }
 
         // Boss mundial (desenho do Jota, 12/12/2026): entrar na
-        // área de proximidade de 40x40 do Boss (20 casas para cada
-        // lado, na grade do continente) dispara a Boss fight. Só na
+        // área de perigo de 20x20 do Boss (10 casas para cada
+        // lado, na grade do continente — ver
+        // WORLD_BOSS_DANGER_RADIUS, a mesma área pintada de
+        // vermelho no mapa) dispara a Boss fight. Só na
         // entrada da área — andar lá dentro não re-dispara; sair e
         // reentrar dispara de novo. A layer não entra na conta: o
         // Boss vive na grade do continente e aparece em qualquer
@@ -2269,12 +2301,12 @@ export const usePlatis = create<AppState>()(
                 entity.continentId !== s.continentId
               ) return false;
 
-              const insideNow =
-                Math.abs(entity.x - x) <= 20 &&
-                Math.abs(entity.y - y) <= 20;
-              const wasOutside =
-                Math.abs(entity.x - ch.position.x) > 20 ||
-                Math.abs(entity.y - ch.position.y) > 20;
+              const insideNow = insideWorldBossDangerArea(
+                entity.x, entity.y, x, y,
+              );
+              const wasOutside = !insideWorldBossDangerArea(
+                entity.x, entity.y, ch.position.x, ch.position.y,
+              );
 
               return insideNow && wasOutside;
             })

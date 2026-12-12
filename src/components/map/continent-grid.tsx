@@ -6,7 +6,10 @@ import {
   dungeonsFor,
   WORLD_CITIES,
 } from "@/data/world";
-import { usePlatis } from "@/lib/store";
+import {
+  usePlatis,
+  worldBossDangerBounds,
+} from "@/lib/store";
 import { Button } from "@/components/ui/button";
 import {
   ArrowDown,
@@ -409,6 +412,67 @@ export function ContinentGrid() {
         }
       }
     }
+
+    /*
+     * ============================================================
+     * ÁREA DE PERIGO DOS BOSSES MUNDIAIS
+     * ============================================================
+     *
+     * Quadrado avermelhado translúcido de 20x20 ao redor de cada
+     * Boss (desenho do Jota, 12/12/2026): é exatamente a área
+     * que dispara a Boss fight ao entrar andando — os limites
+     * vêm de worldBossDangerBounds, a mesma fonte do gatilho na
+     * loja, para desenho e regra nunca dessincronizarem. Fica
+     * embaixo de dungeons, cidades e tokens, e só aparece onde
+     * o Boss aparece (mesmo continente, não escondido e casa do
+     * Boss explorada — ou visão do mestre). A área é maior que
+     * a janela visível (16x12), então o retângulo é recortado
+     * para a tela e a borda só aparece quando está à vista.
+     */
+
+    entities.forEach((e) => {
+      if (e.kind !== "boss") return;
+      if (e.continentId !== continentId) return;
+
+      if (
+        hiddenEntities.includes(e.id) &&
+        role !== "mestre"
+      ) {
+        return;
+      }
+
+      if (
+        role !== "mestre" &&
+        !exploredSet.has(`${e.x},${e.y}`)
+      ) {
+        return;
+      }
+
+      const b = worldBossDangerBounds(e.x, e.y);
+
+      // Casas minX..maxX inclusive: o retângulo vai da borda
+      // esquerda da primeira casa à borda direita da última.
+      const left = (b.minX - viewX) * CELL;
+      const top = (b.minY - viewY) * CELL;
+      const width = (b.maxX - b.minX + 1) * CELL;
+      const height = (b.maxY - b.minY + 1) * CELL;
+
+      if (
+        left + width <= 0 ||
+        top + height <= 0 ||
+        left >= w ||
+        top >= h
+      ) {
+        return;
+      }
+
+      ctx.fillStyle = "rgba(181,74,60,0.20)";
+      ctx.fillRect(left, top, width, height);
+
+      ctx.strokeStyle = "rgba(181,74,60,0.55)";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(left + 1, top + 1, width - 2, height - 2);
+    });
 
     /*
      * ============================================================

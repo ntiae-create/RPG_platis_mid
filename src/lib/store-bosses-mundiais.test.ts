@@ -1,10 +1,14 @@
 /**
- * Testes dos Bosses mundiais: gatilho de proximidade 40x40 e fim
- * da Boss fight (12/12/2026).
+ * Testes dos Bosses mundiais: gatilho de proximidade 20x20, área
+ * de perigo e fim da Boss fight (12/12/2026).
  *
  * Relato do Jota: os Bosses mundiais não entram em combate. Desenho
- * dele: ao chegar numa área de proximidade de 40x40 de um Boss
- * mundial, entra na Boss fight com ele.
+ * dele: ao chegar numa área de proximidade de um Boss mundial,
+ * entra na Boss fight com ele. A área começou 40x40 e o Jota
+ * reduziu para 20x20 no mesmo dia ("40x40 é muita coisa"), com a
+ * área pintada de vermelho translúcido no mapa (área de perigo) —
+ * gatilho e desenho usam a mesma constante/limites da loja
+ * (WORLD_BOSS_DANGER_RADIUS / worldBossDangerBounds).
  *
  * Diagnóstico: o gatilho já existia em moveSelf (±20 casas do Boss,
  * só na entrada da área, fora de combate), mas exigia
@@ -25,7 +29,12 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { usePlatis } from "./store.ts";
+import {
+  usePlatis,
+  WORLD_BOSS_DANGER_RADIUS,
+  worldBossDangerBounds,
+  insideWorldBossDangerArea,
+} from "./store.ts";
 import { createCharacter, finalStats } from "./stats.ts";
 
 const dice = [0.5, 0.51, 0.52, 0.53, 0.54];
@@ -81,13 +90,13 @@ function inBossFight(): boolean {
   return s.combatActive && s.combatMode === "world-boss" && Boolean(s.worldBossCombat);
 }
 
-test("entrar na área 40x40 do Boss dispara a Boss fight", () => {
+test("entrar na área 20x20 do Boss dispara a Boss fight", () => {
   fresh();
   const id = addChar("Explorador");
   const boss = bossEntity();
-  // 21 casas a oeste: fora da área. Um passo para leste entra na
-  // borda da área (20 casas do Boss).
-  place(id, boss.x - 21, boss.y);
+  // 11 casas a oeste: fora da área. Um passo para leste entra na
+  // borda da área (10 casas do Boss).
+  place(id, boss.x - 11, boss.y);
   assert.equal(inBossFight(), false);
   api().moveSelf(1, 0);
   assert.equal(inBossFight(), true, "deveria ter entrado na Boss fight");
@@ -98,14 +107,14 @@ test("entrar na área 40x40 do Boss dispara a Boss fight", () => {
   assert.ok(api().combatParticipants.includes("world-boss"));
 });
 
-test("fora da área 40x40 não dispara", () => {
+test("fora da área 20x20 não dispara (11 casas: dentro do 40x40 antigo)", () => {
   fresh();
   const id = addChar("Explorador");
   const boss = bossEntity();
-  place(id, boss.x - 23, boss.y);
-  api().moveSelf(1, 0); // boss.x - 22
+  place(id, boss.x - 13, boss.y);
+  api().moveSelf(1, 0); // boss.x - 12
   assert.equal(inBossFight(), false);
-  api().moveSelf(1, 0); // boss.x - 21, ainda fora
+  api().moveSelf(1, 0); // boss.x - 11, ainda fora
   assert.equal(inBossFight(), false);
   assert.equal(api().combatActive, false);
 });
@@ -114,7 +123,7 @@ test("não re-dispara em loop dentro da área; sair e reentrar dispara de novo",
   fresh();
   const id = addChar("Explorador");
   const boss = bossEntity();
-  place(id, boss.x - 21, boss.y);
+  place(id, boss.x - 11, boss.y);
   api().moveSelf(1, 0);
   assert.equal(inBossFight(), true);
 
@@ -126,7 +135,7 @@ test("não re-dispara em loop dentro da área; sair e reentrar dispara de novo",
   assert.equal(inBossFight(), false, "dentro da área não re-dispara");
 
   // Teleporte para fora não dispara; reentrar andando dispara.
-  place(id, boss.x - 21, boss.y);
+  place(id, boss.x - 11, boss.y);
   assert.equal(inBossFight(), false);
   api().moveSelf(1, 0);
   assert.equal(inBossFight(), true, "reentrar na área dispara de novo");
@@ -142,7 +151,7 @@ test("Boss de save antigo (layer 0) e zoom (layer 2) também disparam", () => {
       e.kind === "boss" ? { ...e, layer: 0 } : e,
     ),
   });
-  place(id, boss.x - 21, boss.y, 2);
+  place(id, boss.x - 11, boss.y, 2);
   api().moveSelf(1, 0);
   assert.equal(inBossFight(), true);
 });
@@ -152,7 +161,7 @@ test("jogador (não só o mestre) entrando na área dispara a Boss fight", () =>
   const id = addChar("Explorador");
   const boss = bossEntity();
   api().setRole("jogador");
-  place(id, boss.x - 21, boss.y);
+  place(id, boss.x - 11, boss.y);
   api().moveSelf(1, 0);
   assert.equal(inBossFight(), true);
 });
@@ -175,7 +184,7 @@ test("vitória: Boss a 0 HP encerra a Boss fight", () => {
   fresh();
   const id = addChar("Explorador");
   const boss = bossEntity();
-  place(id, boss.x - 21, boss.y);
+  place(id, boss.x - 11, boss.y);
   api().moveSelf(1, 0);
   assert.equal(inBossFight(), true);
 
@@ -195,7 +204,7 @@ test("derrota: todos os players a 0 HP encerra a Boss fight", () => {
   fresh();
   const id = addChar("Explorador");
   const boss = bossEntity();
-  place(id, boss.x - 21, boss.y);
+  place(id, boss.x - 11, boss.y);
   api().moveSelf(1, 0);
   assert.equal(inBossFight(), true);
 
@@ -211,7 +220,7 @@ test("mestre encerra a Boss fight manualmente (endCombat)", () => {
   fresh();
   const id = addChar("Explorador");
   const boss = bossEntity();
-  place(id, boss.x - 21, boss.y);
+  place(id, boss.x - 11, boss.y);
   api().moveSelf(1, 0);
   assert.equal(inBossFight(), true);
 
@@ -220,4 +229,18 @@ test("mestre encerra a Boss fight manualmente (endCombat)", () => {
   assert.equal(api().combatMode, "normal");
   assert.equal(api().worldBossCombat, null);
   assert.deepEqual(api().combatParticipants, []);
+});
+
+test("limites da área de perigo: 20x20, borda dentro, desenho = gatilho", () => {
+  // A mesma constante/limites alimentam o gatilho (moveSelf) e o
+  // retângulo vermelho do mapa (continent-grid).
+  assert.equal(WORLD_BOSS_DANGER_RADIUS, 10);
+  const b = worldBossDangerBounds(500, 700);
+  assert.deepEqual(b, { minX: 490, maxX: 510, minY: 690, maxY: 710 });
+  // Borda (10 casas) conta como dentro, nos quatro lados e cantos.
+  assert.equal(insideWorldBossDangerArea(500, 700, 490, 700), true);
+  assert.equal(insideWorldBossDangerArea(500, 700, 510, 710), true);
+  // 11 casas: fora — era dentro na área antiga de 40x40.
+  assert.equal(insideWorldBossDangerArea(500, 700, 489, 700), false);
+  assert.equal(insideWorldBossDangerArea(500, 700, 500, 711), false);
 });
