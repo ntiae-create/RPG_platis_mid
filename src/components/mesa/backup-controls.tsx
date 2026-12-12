@@ -10,8 +10,8 @@ import {
 } from "@/lib/local-backup";
 
 type Props = {
-  /** compact = linha única para header; panel = bloco com título */
-  variant?: "compact" | "panel";
+  /** compact = linha única; panel = bloco com título; discreet = link recolhido */
+  variant?: "compact" | "panel" | "discreet";
   className?: string;
 };
 
@@ -145,6 +145,17 @@ export function BackupControls({ variant = "panel", className }: Props) {
 
   if (variant === "compact") {
     return <div className={className}>{body}</div>;
+  }
+
+  if (variant === "discreet") {
+    return (
+      <details className={className}>
+        <summary className="cursor-pointer text-xs text-muted underline-offset-4 hover:underline">
+          Backup
+        </summary>
+        <div className="mt-2">{body}</div>
+      </details>
+    );
   }
 
   return (

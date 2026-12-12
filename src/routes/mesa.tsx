@@ -1,6 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { CharacterCard } from "@/components/character/character-card";
+import { RaceChangeButtons } from "@/components/character/race-change-buttons";
 import { CombatPanel } from "@/components/combat/combat-panel";
 import { InventoryPanel } from "@/components/inventory/inventory-panel";
 import { ContinentGrid } from "@/components/map/continent-grid";
@@ -578,8 +579,11 @@ function Mesa() {
       }
     >
       {tab === "personagem" && (
-        <div className="space-y-4 lg:hidden">
-          <CharacterCard character={ch} />
+        <div className="space-y-4">
+          <div className="lg:hidden">
+            <CharacterCard character={ch} />
+          </div>
+          <RaceChangeButtons />
         </div>
       )}
       {tab === "personagem" && (
@@ -596,7 +600,16 @@ function Mesa() {
       {tab === "habilidades" && <SkillPanel />}
       {tab === "inventario" && <InventoryPanel />}
       {tab === "mundo" && <WorldPanel />}
-      <div className="panel space-y-2 border border-line p-4">
+      <details className="panel mt-4 w-fit border border-line px-4 py-2">
+        <summary className="flex cursor-pointer items-center gap-2 text-xs text-muted">
+          <span
+            className="size-2 rounded-full"
+            style={{ background: p2pConnected ? "#6d8560" : "#b08a3e" }}
+          />
+          {p2pConnected ? "Conectado" : "Conectando…"}
+          {p2pPeers.length > 0 && <span>· {p2pPeers.length} na mesa</span>}
+        </summary>
+        <div className="space-y-2 pt-3">
         <p className="font-bold">P2P: {p2pConnected ? "CONECTADO" : "CONECTANDO..."}</p>
         <p className="text-sm text-muted">Peers encontrados: {p2pPeers.length}</p>
         <p className="text-sm text-muted">Canais reliable prontos: {peerReadyCount}</p>
@@ -610,7 +623,8 @@ function Mesa() {
             {peer.name || peer.id} — {peer.role} — {peer.connectionState}
           </div>
         ))}
-      </div>
+        </div>
+      </details>
       {role === "jogador" && (
         <section className="panel space-y-4 border border-line p-4">
           <div>

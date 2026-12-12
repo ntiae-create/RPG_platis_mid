@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { AffinityIcon } from "./affinity-icon";
+import { RacePortrait } from "./race-portrait";
 import { StatBar } from "./stat-bar";
 import { AFFINITY_BY_ID } from "@/data/affinities";
 import { CLASS_BY_ID } from "@/data/classes";
@@ -52,7 +53,7 @@ export function CharacterCard({
         compact ? "p-2" : "p-3",
       )}
     >
-      <button type="button" onClick={() => setIsFlipped((value) => !value)} className="absolute top-2 right-2 z-30 rounded-full bg-bg/80 px-3 py-1.5 text-xs text-ink shadow-lg backdrop-blur-sm" aria-label={isFlipped ? "Voltar para frente" : "Virar card"}>{isFlipped ? "↩ Voltar" : "↻ Virar"}</button>
+      <button type="button" onClick={() => setIsFlipped((value) => !value)} className="absolute top-2 right-2 z-30 flex min-h-10 items-center rounded-full bg-bg/80 px-3 text-xs text-ink shadow-lg backdrop-blur-sm" aria-label={isFlipped ? "Voltar para frente" : "Virar card"}>{isFlipped ? "↩ Voltar" : "↻ Virar"}</button>
       {character.isMaster && (cardRarity === "UR_MAX" || cardRarity === "LR" || cardRarity === "LR_EXTRA") && (
         <div className="master-rarity-emblem" aria-label={cardRarity}>
           ✦
@@ -79,13 +80,12 @@ export function CharacterCard({
         <button
           type="button"
           onClick={onImageClick}
-          className="relative aspect-[2/3] w-full overflow-hidden rounded-lg"
+          className="relative aspect-[16/10] w-full overflow-hidden rounded-lg lg:aspect-[2/3]"
         >
-          <img
+          <RacePortrait
             src={character.image?.trim() || racePortrait}
-            alt={`${character.name} — ${race?.name ?? "Raça"} ${character.gender}`}
-            className="size-full object-contain"
-            crossOrigin="anonymous"
+            name={race?.name ?? character.name}
+            className="size-full object-cover object-top lg:object-contain"
           />
 
           <span className="absolute top-2 left-2 inline-flex items-center gap-1 rounded-full bg-bg/70 px-2 py-1 text-[11px] tracking-wide backdrop-blur-sm">

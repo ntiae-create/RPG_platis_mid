@@ -26,8 +26,7 @@ function Criar() {
           {role === "mestre" ? "Personagem do Mestre" : "Seu personagem"}
         </h1>
         <p className="mt-2 max-w-xl text-sm text-muted">
-          Nível 1, Sem Brasão, três slots de habilidade. Status final = base racial + bônus da classe. Rare,
-          Legendary e Extreme desbloqueiam por missão. Extra só o Mestre libera.
+          Nível 1, sem Brasão, três slots de habilidade. Raças bloqueadas abrem com os 3 itens delas.
         </p>
         <div className="mt-8">
           <CreateForm

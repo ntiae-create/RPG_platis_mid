@@ -187,3 +187,20 @@ export function raceAvailableForCreation(
 ): boolean {
   return isInitialRace(raceId) || accountUnlockedRaces.includes(raceId);
 }
+
+/**
+ * Raças para as quais o player pode mudar AGORA (tem os 3 itens
+ * completos). Desenho do Jota (12/12/2026): o player não vê
+ * lista de raças nem itens faltantes — só aparece o botão de
+ * mudar quando os 3 itens já estão na mochila.
+ */
+export function completeRaceChanges(
+  inventory: InventoryItem[],
+  currentRaceId: string,
+): string[] {
+  return RACES.filter(
+    (race) =>
+      race.id !== currentRaceId &&
+      raceItemProgress(inventory, race.id).complete,
+  ).map((race) => race.id);
+}

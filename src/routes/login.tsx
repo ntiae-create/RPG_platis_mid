@@ -159,7 +159,7 @@ function LoginPage() {
               Ainda não tem conta?{" "}
               <button
                 type="button"
-                className="text-ink underline underline-offset-4"
+                className="inline-flex min-h-11 items-center px-1 text-ink underline underline-offset-4"
                 onClick={() => {
                   setError("");
                   setMode("signup");
@@ -173,7 +173,7 @@ function LoginPage() {
               Já tem uma conta?{" "}
               <button
                 type="button"
-                className="text-ink underline underline-offset-4"
+                className="inline-flex min-h-11 items-center px-1 text-ink underline underline-offset-4"
                 onClick={() => {
                   setError("");
                   setMode("login");
@@ -187,7 +187,7 @@ function LoginPage() {
 
         <button
           type="button"
-          className="mt-6 block w-full text-center text-xs text-muted underline-offset-4 hover:underline"
+          className="mt-4 flex min-h-11 w-full items-center justify-center text-center text-xs text-muted underline-offset-4 hover:underline"
           onClick={() => nav({ to: "/" })}
         >
           Voltar

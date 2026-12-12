@@ -98,13 +98,6 @@ export function NegotiationsPanel() {
 
   return (
     <div className="space-y-4">
-      <div className="panel p-4">
-        <h2 className="font-display text-2xl">Negociações</h2>
-        <p className="text-xs text-muted">
-          Troca e envio de itens entre personagens da mesa. O inventário continua na aba Inventário.
-        </p>
-      </div>
-
       <div className="panel space-y-3 p-4">
         <h3 className="font-display text-xl">Nova negociação</h3>
         <div className="flex flex-wrap gap-2">

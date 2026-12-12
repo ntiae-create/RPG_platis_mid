@@ -29,15 +29,10 @@ const s = (
  * 3. portraits.feminino
  *    → retrato feminino oficial.
  *
- * Os retratos por gênero seguem:
- *
- * /portraits/{raceId}_masculina.jpg
- * /portraits/{raceId}_feminina.jpg
- *
- * Exemplo:
- *
- * /portraits/humano_masculina.jpg
- * /portraits/humano_feminina.jpg
+ * Os caminhos apontam para os arquivos reais em public/portraits/
+ * (fonte única de retrato — passada visual 12/12/2026). Raça/gênero
+ * sem arte ainda (Fae, Kitsune masculino) aponta para o caminho
+ * esperado e a UI mostra silhueta de reserva, nunca card preto.
  *
  * O personagem possui seu próprio campo "gender".
  * Portanto, o sistema pode selecionar automaticamente
@@ -138,8 +133,8 @@ export const RACES: RaceDef[] = [
     tier: "basic",
     portrait: "/portraits/humano.jpg",
     portraits: {
-      masculino: "/portraits/humano_masculina.jpg",
-      feminino: "/portraits/humano_feminina.jpg",
+      masculino: "/portraits/humano_masculino.jpg",
+      feminino: "/portraits/humano_feminino.jpg",
     },
     unlock: "start",
     passive: {
@@ -156,8 +151,8 @@ export const RACES: RaceDef[] = [
     tier: "basic",
     portrait: "/portraits/meio-elfo.jpg",
     portraits: {
-      masculino: "/portraits/meio-elfo_masculina.jpg",
-      feminino: "/portraits/meio-elfo_feminina.jpg",
+      masculino: "/portraits/meio-elfo.jpg",
+      feminino: "/portraits/meio-elfo.jpg",
     },
     unlock: "start",
     passive: {
@@ -174,8 +169,8 @@ export const RACES: RaceDef[] = [
     tier: "basic",
     portrait: "/portraits/elfo.jpg",
     portraits: {
-      masculino: "/portraits/elfo_masculina.jpg",
-      feminino: "/portraits/elfo_feminina.jpg",
+      masculino: "/portraits/elfo.jpg",
+      feminino: "/portraits/elfo_feminino.jpg",
     },
     unlock: "start",
     passive: {
@@ -192,7 +187,7 @@ export const RACES: RaceDef[] = [
     tier: "basic",
     portrait: "/portraits/semi-besta.jpg",
     portraits: {
-      masculino: "/portraits/semi-besta_masculina.jpg",
+      masculino: "/portraits/semi-besta.jpg",
       feminino: "/portraits/semi-besta_feminina.jpg",
     },
     unlock: "start",
@@ -208,7 +203,7 @@ export const RACES: RaceDef[] = [
     id: "besta",
     name: "Besta",
     tier: "basic",
-    portrait: "/portraits/besta.jpg",
+    portrait: "/portraits/besta_masculina.jpg",
     portraits: {
       masculino: "/portraits/besta_masculina.jpg",
       feminino: "/portraits/besta_feminina.jpg",
@@ -226,10 +221,10 @@ export const RACES: RaceDef[] = [
     id: "lizard",
     name: "Lizard",
     tier: "rare",
-    portrait: "/portraits/lizard.jpg",
+    portrait: "/portraits/lizard_masculino.jpg",
     portraits: {
-      masculino: "/portraits/lizard_masculina.jpg",
-      feminino: "/portraits/lizard_feminina.jpg",
+      masculino: "/portraits/lizard_masculino.jpg",
+      feminino: "/portraits/lizard_feminino.jpg",
     },
     unlock: "mission",
     passive: {
@@ -244,10 +239,10 @@ export const RACES: RaceDef[] = [
     id: "aqua",
     name: "Aqua",
     tier: "rare",
-    portrait: "/portraits/aqua.jpg",
+    portrait: "/portraits/aqua_masculino.jpg",
     portraits: {
-      masculino: "/portraits/aqua_masculina.jpg",
-      feminino: "/portraits/aqua_feminina.jpg",
+      masculino: "/portraits/aqua_masculino.jpg",
+      feminino: "/portraits/aqua_feminino.jpg",
     },
     unlock: "mission",
     passive: {
@@ -262,10 +257,10 @@ export const RACES: RaceDef[] = [
     id: "morto-vivo",
     name: "Morto-vivo",
     tier: "rare",
-    portrait: "/portraits/morto-vivo.jpg",
+    portrait: "/portraits/morto-vivo_masculino.jpg",
     portraits: {
-      masculino: "/portraits/morto-vivo_masculina.jpg",
-      feminino: "/portraits/morto-vivo_feminina.jpg",
+      masculino: "/portraits/morto-vivo_masculino.jpg",
+      feminino: "/portraits/morto-vivo_feminino.jpg",
     },
     unlock: "mission",
     passive: {
@@ -280,10 +275,10 @@ export const RACES: RaceDef[] = [
     id: "demonio",
     name: "Demônio",
     tier: "rare",
-    portrait: "/portraits/demonio.jpg",
+    portrait: "/portraits/demonio_masculino.jpg",
     portraits: {
-      masculino: "/portraits/demonio_masculina.jpg",
-      feminino: "/portraits/demonio_feminina.jpg",
+      masculino: "/portraits/demonio_masculino.jpg",
+      feminino: "/portraits/demonio_feminino.jpg",
     },
     unlock: "mission",
     passive: {
@@ -298,10 +293,10 @@ export const RACES: RaceDef[] = [
     id: "divino",
     name: "Divino",
     tier: "rare",
-    portrait: "/portraits/divino.jpg",
+    portrait: "/portraits/divino_masculino.jpg",
     portraits: {
-      masculino: "/portraits/divino_masculina.jpg",
-      feminino: "/portraits/divino_feminina.jpg",
+      masculino: "/portraits/divino_masculino.jpg",
+      feminino: "/portraits/divino_feminino.jpg",
     },
     unlock: "mission",
     passive: {
@@ -316,10 +311,10 @@ export const RACES: RaceDef[] = [
     id: "driade",
     name: "Dríade",
     tier: "rare",
-    portrait: "/portraits/driade.jpg",
+    portrait: "/portraits/driade_masculino.jpg",
     portraits: {
-      masculino: "/portraits/driade_masculina.jpg",
-      feminino: "/portraits/driade_feminina.jpg",
+      masculino: "/portraits/driade_masculino.jpg",
+      feminino: "/portraits/driade_feminino.jpg",
     },
     unlock: "mission",
     passive: {
@@ -334,10 +329,10 @@ export const RACES: RaceDef[] = [
     id: "lupino",
     name: "Lupino",
     tier: "rare",
-    portrait: "/portraits/lupino.jpg",
+    portrait: "/portraits/lupino_maaculino.jpg",
     portraits: {
-      masculino: "/portraits/lupino_masculina.jpg",
-      feminino: "/portraits/lupino_feminina.jpg",
+      masculino: "/portraits/lupino_maaculino.jpg",
+      feminino: "/portraits/lupino_feminino.jpg",
     },
     unlock: "mission",
     passive: {
@@ -352,10 +347,10 @@ export const RACES: RaceDef[] = [
     id: "anao",
     name: "Anão",
     tier: "rare",
-    portrait: "/portraits/anao.jpg",
+    portrait: "/portraits/anao_masculino.jpg",
     portraits: {
-      masculino: "/portraits/anao_masculina.jpg",
-      feminino: "/portraits/anao_feminina.jpg",
+      masculino: "/portraits/anao_masculino.jpg",
+      feminino: "/portraits/anao_feminino.jpg",
     },
     unlock: "mission",
     passive: {
@@ -370,10 +365,10 @@ export const RACES: RaceDef[] = [
     id: "orc",
     name: "Orc",
     tier: "rare",
-    portrait: "/portraits/orc.jpg",
+    portrait: "/portraits/orc_masculino.jpg",
     portraits: {
-      masculino: "/portraits/orc_masculina.jpg",
-      feminino: "/portraits/orc_feminina.jpg",
+      masculino: "/portraits/orc_masculino.jpg",
+      feminino: "/portraits/orc_feminino.jpg",
     },
     unlock: "mission",
     passive: {
@@ -388,10 +383,10 @@ export const RACES: RaceDef[] = [
     id: "goblin",
     name: "Goblin",
     tier: "rare",
-    portrait: "/portraits/goblin.jpg",
+    portrait: "/portraits/goblin_masculino.jpg",
     portraits: {
-      masculino: "/portraits/goblin_masculina.jpg",
-      feminino: "/portraits/goblin_feminina.jpg",
+      masculino: "/portraits/goblin_masculino.jpg",
+      feminino: "/portraits/goblin_feminino.jpg",
     },
     unlock: "mission",
     passive: {
@@ -406,10 +401,10 @@ export const RACES: RaceDef[] = [
     id: "oni",
     name: "Oni",
     tier: "rare",
-    portrait: "/portraits/oni.jpg",
+    portrait: "/portraits/oni_masculino.jpg",
     portraits: {
-      masculino: "/portraits/oni_masculina.jpg",
-      feminino: "/portraits/oni_feminina.jpg",
+      masculino: "/portraits/oni_masculino.jpg",
+      feminino: "/portraits/oni_feminino.jpg",
     },
     unlock: "mission",
     passive: {
@@ -424,10 +419,10 @@ export const RACES: RaceDef[] = [
     id: "gigante",
     name: "Gigante",
     tier: "rare",
-    portrait: "/portraits/gigante.jpg",
+    portrait: "/portraits/gigante_masculino.jpg",
     portraits: {
-      masculino: "/portraits/gigante_masculina.jpg",
-      feminino: "/portraits/gigante_feminina.jpg",
+      masculino: "/portraits/gigante_masculino.jpg",
+      feminino: "/portraits/gigante_feminino.jpg",
     },
     unlock: "mission",
     passive: {
@@ -442,10 +437,10 @@ export const RACES: RaceDef[] = [
     id: "quimera",
     name: "Quimera",
     tier: "rare",
-    portrait: "/portraits/quimera.jpg",
+    portrait: "/portraits/quimera_masculino.jpg",
     portraits: {
-      masculino: "/portraits/quimera_masculina.jpg",
-      feminino: "/portraits/quimera_feminina.jpg",
+      masculino: "/portraits/quimera_masculino.jpg",
+      feminino: "/portraits/quimera_feminino.jpg",
     },
     unlock: "mission",
     passive: {
@@ -460,10 +455,10 @@ export const RACES: RaceDef[] = [
     id: "homunculo",
     name: "Homúnculo",
     tier: "rare",
-    portrait: "/portraits/homunculo.jpg",
+    portrait: "/portraits/homunculo_feminino.jpg",
     portraits: {
-      masculino: "/portraits/homunculo_masculina.jpg",
-      feminino: "/portraits/homunculo_feminina.jpg",
+      masculino: "/portraits/homúnculo_masculino.jpg",
+      feminino: "/portraits/homunculo_feminino.jpg",
     },
     unlock: "mission",
     passive: {
@@ -484,7 +479,7 @@ export const RACES: RaceDef[] = [
     tier: "legendary",
     portrait: "/portraits/dragonoide.jpg",
     portraits: {
-      masculino: "/portraits/dragonoide_masculina.jpg",
+      masculino: "/portraits/dragonoide.jpg",
       feminino: "/portraits/dragonoide_feminina.jpg",
     },
     unlock: "mission",
@@ -500,9 +495,9 @@ export const RACES: RaceDef[] = [
     id: "umbral",
     name: "Umbral",
     tier: "legendary",
-    portrait: "/portraits/umbral.jpg",
+    portrait: "/portraits/umbral_masculino.jpg",
     portraits: {
-      masculino: "/portraits/umbral_masculina.jpg",
+      masculino: "/portraits/umbral_masculino.jpg",
       feminino: "/portraits/umbral_feminina.jpg",
     },
     unlock: "mission",
@@ -534,10 +529,10 @@ export const RACES: RaceDef[] = [
     id: "vampiro",
     name: "Vampiro",
     tier: "extreme",
-    portrait: "/portraits/vampiro.jpg",
+    portrait: "/portraits/vampiro_masculino.jpg",
     portraits: {
-      masculino: "/portraits/vampiro_masculina.jpg",
-      feminino: "/portraits/vampiro_feminina.jpg",
+      masculino: "/portraits/vampiro_masculino.jpg",
+      feminino: "/portraits/vampiro_feminino.jpg",
     },
     unlock: "mission",
     passive: {
@@ -552,10 +547,10 @@ export const RACES: RaceDef[] = [
     id: "fae",
     name: "Fae",
     tier: "extreme",
-    portrait: "/portraits/fae.jpg",
+    portrait: "/portraits/fae_masculino.jpg",
     portraits: {
-      masculino: "/portraits/fae_masculina.jpg",
-      feminino: "/portraits/fae_feminina.jpg",
+      masculino: "/portraits/fae_masculino.jpg",
+      feminino: "/portraits/fae_feminino.jpg",
     },
     unlock: "mission",
     extraPassives: [
@@ -586,10 +581,10 @@ export const RACES: RaceDef[] = [
     id: "doppelganger",
     name: "Doppelganger",
     tier: "extra",
-    portrait: "/portraits/doppelganger.jpg",
+    portrait: "/portraits/doppelganger_masculino.jpg",
     portraits: {
-      masculino: "/portraits/doppelganger_masculina.jpg",
-      feminino: "/portraits/doppelganger_feminina.jpg",
+      masculino: "/portraits/doppelganger_masculino.jpg",
+      feminino: "/portraits/doppelganger_feminino.jpg",
     },
     unlock: "master",
 
@@ -624,9 +619,9 @@ export const RACES: RaceDef[] = [
     id: "kitsune",
     name: "Kitsune",
     tier: "extra",
-    portrait: "/portraits/kitsune.jpg",
+    portrait: "/portraits/kitsune_feminina.jpg",
     portraits: {
-      masculino: "/portraits/kitsune_masculina.jpg",
+      masculino: "/portraits/kitsune_masculino.jpg",
       feminino: "/portraits/kitsune_feminina.jpg",
     },
     unlock: "master",

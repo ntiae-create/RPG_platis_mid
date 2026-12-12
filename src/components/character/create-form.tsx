@@ -11,6 +11,7 @@ import type { AffinityId, Gender } from "@/data/types";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { AffinityIcon } from "./affinity-icon";
+import { RacePortrait } from "./race-portrait";
 import {
   createCharacter,
   finalStats,
@@ -362,11 +363,19 @@ export function CreateForm({
                       "race-selection-doppelganger",
                   )}
                 >
-                  <img
-                    src={racePreviewImage}
-                    alt=""
-                    className="h-24 w-full object-cover"
-                  />
+                  <div className="relative">
+                    <RacePortrait
+                      src={racePreviewImage}
+                      name={r.name}
+                      className="h-24 w-full"
+                    />
+                    {!can && (
+                      <span className="absolute top-1.5 right-1.5 inline-flex items-center gap-1 rounded-full bg-bg/75 px-2 py-0.5 text-[10px] tracking-wide backdrop-blur-sm">
+                        <Lock className="size-3" />
+                        {RACE_TIER_LABEL[r.tier]}
+                      </span>
+                    )}
+                  </div>
 
                   <div className="px-2 py-1.5">
 
@@ -382,7 +391,7 @@ export function CreateForm({
 
                     </div>
 
-                    <div className="text-[10px] text-muted">
+                    <div className="text-[11px] leading-snug text-muted">
                       {RACE_TIER_LABEL[r.tier]} ·{" "}
                       {locked ? "3 itens para desbloquear" : r.passive.name}
                     </div>
@@ -574,13 +583,10 @@ export function CreateForm({
             IMAGEM DO PERSONAGEM
             ===================================================== */}
 
-        <img
+        <RacePortrait
           src={characterImage}
-          alt={
-            name ||
-            `${race.name} ${gender}`
-          }
-          className="mt-4 aspect-[3/4] w-full rounded-lg object-cover"
+          name={race.name}
+          className="mt-4 aspect-[3/4] w-full rounded-lg"
         />
 
       </aside>

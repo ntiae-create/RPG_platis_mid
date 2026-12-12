@@ -5,7 +5,7 @@ import { usePlatis } from "@/lib/store";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { RACES } from "@/data/races";
 import { CLASSES } from "@/data/classes";
-import { CONTINENTS, TOTAL_DUNGEON_COUNT, BOSSES } from "@/data/world";
+import { CONTINENTS, BOSSES } from "@/data/world";
 import { BackupControls } from "@/components/mesa/backup-controls";
 
 export const Route = createFileRoute("/")({ component: Home });
@@ -47,19 +47,13 @@ function Landing() {
           <p className="text-xs tracking-[0.28em] text-muted uppercase">Mesa virtual</p>
           <h1 className="font-display text-5xl sm:text-6xl">RPG Platis</h1>
           <p className="max-w-lg text-sm text-muted sm:text-base">
-            Vinte e cinco raças. Quarenta e três classes. Oito afinidades. Um mapa-múndi de vinte e dois
-            continentes, cada célula uma nova grade 2000×3000. Combate D20 com dados 3D. O Mestre é a
-            autoridade da mesa.
+            Mesa virtual de RPG. O Mestre é a autoridade da mesa.
           </p>
           <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
             <Stat n={RACES.length} l="Raças" />
             <Stat n={CLASSES.length} l="Classes" />
             <Stat n={CONTINENTS.length} l="Continentes" />
             <Stat n={BOSSES.length} l="Bosses" />
-            <Stat n={TOTAL_DUNGEON_COUNT} l="Dungeons" />
-            <Stat n={8} l="Afinidades" />
-            <Stat n={9} l="Brasões" />
-            <Stat n={8} l="Slots" />
           </dl>
           <div className="flex flex-col gap-2 sm:flex-row">
             <Button size="lg" onClick={() => enter("jogador")}>
@@ -70,7 +64,7 @@ function Landing() {
             </Button>
           </div>
           <div className="pt-2">
-            <BackupControls variant="panel" />
+            <BackupControls variant="discreet" />
           </div>
           {selfId && (
             <button

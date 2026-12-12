@@ -11,6 +11,7 @@ import {
   worldBossDangerBounds,
 } from "@/lib/store";
 import { Button } from "@/components/ui/button";
+import { finalStats } from "@/lib/stats";
 import {
   ArrowDown,
   ArrowLeft,
@@ -581,6 +582,10 @@ export function ContinentGrid() {
      * ============================================================
      */
 
+    // Rótulos já desenhados neste frame, para um nome não ficar
+    // em cima do outro quando os tokens estão juntos.
+    const drawnLabels: { x: number; y: number; w: number }[] = [];
+
     const drawToken = (
       col: number,
       row: number,
@@ -588,12 +593,23 @@ export function ContinentGrid() {
       name: string,
       mine: boolean,
       color: string,
+      opts?: { boss?: boolean; hpPct?: number | null },
     ) => {
       const px = col * CELL + CELL / 2;
       const py = row * CELL + CELL / 2;
+      const radius = opts?.boss ? 17 : 11;
+
+      // Anel de perigo do Boss, por fora do retrato.
+      if (opts?.boss) {
+        ctx.beginPath();
+        ctx.arc(px, py, radius + 3.5, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(181,74,60,0.9)";
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+      }
 
       ctx.beginPath();
-      ctx.arc(px, py, 11, 0, Math.PI * 2);
+      ctx.arc(px, py, radius, 0, Math.PI * 2);
       ctx.fillStyle = color;
       ctx.fill();
 
@@ -616,36 +632,75 @@ export function ContinentGrid() {
           ctx.save();
 
           ctx.beginPath();
-          ctx.arc(px, py, 11, 0, Math.PI * 2);
+          ctx.arc(px, py, radius, 0, Math.PI * 2);
           ctx.clip();
 
           ctx.drawImage(
             img,
-            px - 12,
-            py - 12,
-            24,
-            24,
+            px - radius - 1,
+            py - radius - 1,
+            (radius + 1) * 2,
+            (radius + 1) * 2,
           );
 
           ctx.restore();
         }
       } else {
         ctx.fillStyle = "#ece8dc";
-        ctx.font = "10px Figtree, sans-serif";
+        ctx.font = opts?.boss ? "bold 14px Figtree, sans-serif" : "10px Figtree, sans-serif";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(name.slice(0, 1), px, py);
       }
 
-      ctx.strokeStyle = mine
-        ? "#ece8dc"
-        : "rgba(236,232,220,0.45)";
+      ctx.strokeStyle = opts?.boss
+        ? "#b54a3c"
+        : mine
+          ? "#ece8dc"
+          : "rgba(236,232,220,0.45)";
 
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = opts?.boss ? 2.5 : 1.5;
 
       ctx.beginPath();
-      ctx.arc(px, py, 11, 0, Math.PI * 2);
+      ctx.arc(px, py, radius, 0, Math.PI * 2);
       ctx.stroke();
+
+      // Nome curto embaixo do token. Se colidir com um rótulo já
+      // desenhado, desce uma linha (até 3) em vez de sobrepor.
+      const shortName = name.length > 14 ? name.slice(0, 13) + "…" : name;
+      ctx.font = opts?.boss
+        ? "bold 9px Figtree, sans-serif"
+        : "8px Figtree, sans-serif";
+      const labelW = ctx.measureText(shortName).width;
+      let labelY = py + radius + 2;
+      for (let step = 0; step < 3; step += 1) {
+        const clash = drawnLabels.some(
+          (l) =>
+            Math.abs(l.y - labelY) < 9 &&
+            Math.abs(l.x - px) < (l.w + labelW) / 2 + 2,
+        );
+        if (!clash) break;
+        labelY += 10;
+      }
+      drawnLabels.push({ x: px, y: labelY, w: labelW });
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "rgba(9,10,8,0.85)";
+      ctx.strokeText(shortName, px, labelY);
+      ctx.fillStyle = opts?.boss ? "#e8a294" : "#ece8dc";
+      ctx.fillText(shortName, px, labelY);
+
+      // Barrinha de HP (jogadores), logo abaixo do nome.
+      if (opts?.hpPct != null) {
+        const w = 22;
+        const x = px - w / 2;
+        const y = labelY + 10;
+        ctx.fillStyle = "rgba(9,10,8,0.75)";
+        ctx.fillRect(x - 0.5, y - 0.5, w + 1, 4);
+        ctx.fillStyle = "#b54a3c";
+        ctx.fillRect(x, y, w * Math.max(0, Math.min(1, opts.hpPct)), 3);
+      }
     };
 
     entities.forEach((e) => {
@@ -690,6 +745,12 @@ export function ContinentGrid() {
           ch.name,
           e.id === selfId,
           "#3a3a32",
+          {
+            hpPct:
+              finalStats(ch).hp > 0
+                ? ch.current.hp / finalStats(ch).hp
+                : null,
+          },
         );
       } else {
         if (
@@ -732,6 +793,7 @@ export function ContinentGrid() {
           e.name,
           false,
           color,
+          { boss: e.kind === "boss" },
         );
       }
     });

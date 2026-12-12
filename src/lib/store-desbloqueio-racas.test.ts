@@ -18,6 +18,7 @@ import { RACES, RACE_BY_ID } from "../data/races.ts";
 import {
   ALL_RACE_ITEMS,
   INITIAL_RACE_IDS,
+  completeRaceChanges,
   raceAvailableForCreation,
   raceItemProgress,
   raceItems,
@@ -213,4 +214,20 @@ test("ficha própria recebida de outro aparelho alimenta a conta", () => {
   };
   assert.equal(api().receiveRemoteCharacter(remote), true);
   assert.ok(api().accountUnlockedRaces.includes("fae"));
+});
+
+test("botão de mudar só com os 3 itens completos (frente D, decisão do Jota)", () => {
+  const goblin = raceItems("goblin");
+  // Sem itens / incompleto: nenhum botão (lista vazia).
+  assert.deepEqual(completeRaceChanges([], "humano"), []);
+  assert.deepEqual(completeRaceChanges(goblin.slice(0, 2), "humano"), []);
+  // Com os 3: botão daquela raça.
+  assert.deepEqual(completeRaceChanges(goblin, "humano"), ["goblin"]);
+  // Duas raças completas: um botão para cada; a raça atual não entra.
+  const orc = raceItems("orc");
+  assert.deepEqual(
+    completeRaceChanges([...goblin, ...orc], "humano").sort(),
+    ["goblin", "orc"],
+  );
+  assert.deepEqual(completeRaceChanges(goblin, "goblin"), []);
 });

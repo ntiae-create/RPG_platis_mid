@@ -2,11 +2,13 @@ import { DiceTray } from "./dice-tray";
 import { Button } from "@/components/ui/button";
 import { usePlatis } from "@/lib/store";
 import { CharacterCard } from "@/components/character/character-card";
+import { StatBar } from "@/components/character/stat-bar";
 import { WorldBossCard } from "./world-boss-card";
 import { WorldBossCombatPanel } from "./world-boss-combat-panel";
 import { BOSSES, WORLD_BOSS_DETAILS } from "@/data/world";
-import type { Character, CombatEnemy } from "@/data/types";
+import type { Character, CombatEnemy, CombatLogEntry } from "@/data/types";
 import { useState, useEffect, useCallback, useMemo } from "react";
+import { Droplet, Eye, EyeOff, Feather } from "lucide-react";
 import { PassiveIndicators } from "./passive-indicators";
 import { listPassiveVisuals, combatIsHidden, combatIsRevealed, classCacadorRastroReveals, classBatedorDetects, COMPANION_RANKS, ARMADILHA_TIPOS, classArmadilheiroTraps, classArmadilheiroPendings, classNecromanteAlmas, classNecromanteServos, classNecromanteCorpses, INVOCADOR_CREATURES, INVOCADOR_SUMMON_MP_COST, INVOCADOR_MAX_STACKS, INVOCADOR_ALEISTER_LEVEL, INVOCADOR_ALEISTER_ID, classInvocadorCreature, classInvocadorStacks, classInvocadorLast, classInvocadorSummons, ARTIFICE_PROJECTS, ARTIFICE_PROJECT_MP_COST, ARTIFICE_ENGENHOCA_TIER, classArtificeCompleted, classArtificeProjects, classArtificeCanCreate, DUELISTA_CLONE_EST_COST, classDuelistaDomain, classDuelistaCanInteract, classDuelistaStacks, classDuelistaCapacity, classDuelistaClone, classDuelistaCanCreateClone, XAMA_SPIRITS, classXamaSpirit } from "@/lib/passives";
 import type { CompanionRank } from "@/lib/passives";
@@ -38,6 +40,27 @@ import {
 import type { ArenaPos, ArenaView } from "@/lib/combat-arena";
 import type { CombatMoveP2PMessage } from "@/lib/multiplayer/skill-events";
 
+// Cor do log por tipo (frente A da passada visual): mesmo texto, leitura de relance.
+const LOG_KIND_STYLE: Record<CombatLogEntry["kind"], { label: string; color: string; bg?: string }> = {
+  hit: { label: "DANO", color: "#e07a6a" },
+  crit: { label: "CRÍTICO", color: "#d9b45c", bg: "rgba(176,138,62,0.12)" },
+  heal: { label: "CURA", color: "#93b07e" },
+  miss: { label: "ERRO", color: "#6b675c" },
+  passive: { label: "PASSIVA", color: "#a58fd0" },
+  roll: { label: "DADO", color: "#7ea6c9" },
+  counter: { label: "CONTRA", color: "#d99a5c" },
+  xp: { label: "XP", color: "#c9b458" },
+  system: { label: "EFEITO", color: "#9a9588" },
+};
+
+/** Números em negrito nas linhas de dano/crítico/cura, sem mudar o texto. */
+function logTextWithBoldNumbers(text: string, bold: boolean) {
+  if (!bold) return text;
+  return text.split(/(\d+(?:[.,]\d+)?)/g).map((part, i) =>
+    /^\d/.test(part) ? <strong key={i} className="font-semibold text-ink">{part}</strong> : part,
+  );
+}
+
 type ArenaToken = {
   id: string;
   name: string;
@@ -54,6 +77,10 @@ type ArenaToken = {
   rastro: boolean;
   /** Revelado pelos Olhos do Predador do Batedor — visível para todos os jogadores por 2 turnos. */
   revealed: boolean;
+  /** Boss mundial: token maior, anel de perigo e nome em destaque. */
+  isBoss: boolean;
+  /** Fração de HP (0–1) para a barrinha embaixo do token; null sem HP conhecido. */
+  hpPct: number | null;
   pos: ArenaPos;
 };
 
@@ -89,15 +116,26 @@ function ArenaGrid({
   clickEnabled,
 }: ArenaGridProps) {
   const is25d = view === "2.5d";
+  // Zoom da arena (celular): 1x cabe na tela; 1.7x deixa a casa
+  // tocável e o nome do token legível, rolando para os lados.
+  const [zoom, setZoom] = useState(1);
   const cells: { x: number; y: number }[] = [];
   for (let y = 0; y < ARENA_ROWS; y += 1) {
     for (let x = 0; x < ARENA_COLS; x += 1) cells.push({ x, y });
   }
   return (
+    <div className="relative mx-auto mt-2 w-full max-w-[760px]">
+      <div className="absolute top-1.5 right-1.5 z-30 flex gap-1 lg:hidden">
+        <button type="button" aria-label="Diminuir zoom da arena" onClick={() => setZoom(1)}
+          className="flex size-10 items-center justify-center rounded-md bg-bg/85 text-base ring-1 ring-line">−</button>
+        <button type="button" aria-label="Aumentar zoom da arena" onClick={() => setZoom(1.7)}
+          className="flex size-10 items-center justify-center rounded-md bg-bg/85 text-base ring-1 ring-line">+</button>
+      </div>
     <div
-      className="relative mx-auto mt-2 w-full max-w-[760px] overflow-hidden rounded-md border border-line"
+      className="relative w-full overflow-auto rounded-md border border-line"
       style={is25d ? { perspective: "1100px" } : undefined}
     >
+      <div style={{ width: `${zoom * 100}%` }} className="relative">
       {is25d && (
         <img
           src={`/images/arenas/${arenaImage}`}
@@ -183,12 +221,24 @@ function ArenaGrid({
               <div
                 key={`${x},${y}`}
                 aria-label={`Casa ${x + 1}, ${y + 1}`}
-                className={`absolute z-[2] ${kind === "area" ? "bg-red-500/45 ring-1 ring-red-400" : kind === "range" ? "bg-amber-400/25" : kind === "move" ? "bg-emerald-400/20" : ""} ${clickEnabled ? "cursor-pointer" : ""}`}
+                className={`absolute z-[2] ${clickEnabled ? "cursor-pointer" : ""}`}
                 style={{
                   left: `${(x / 16) * 100}%`,
                   top: `${(y / 12) * 100}%`,
                   width: "6.25%",
                   height: "8.333333%",
+                  background:
+                    kind === "area"
+                      ? "rgba(181,74,60,0.45)"
+                      : kind === "range"
+                        ? "rgba(176,138,62,0.30)"
+                        : kind === "move"
+                          ? "rgba(109,133,96,0.32)"
+                          : undefined,
+                  boxShadow:
+                    kind === "area"
+                      ? "inset 0 0 0 1px rgba(224,122,106,0.9)"
+                      : undefined,
                 }}
                 onClick={() => {
                   if (clickEnabled) onCellClick(x, y);
@@ -220,12 +270,24 @@ function ArenaGrid({
                   top: `${((token.pos.y + 0.5) / 12) * 100}%`,
                   width: "6.25%",
                   height: "8.333333%",
-                  transform: `translate(-50%, -50%)${is25d && token.airborne ? ` translateZ(${FLY_ELEVATION_PX}px)` : ""}`,
+                  transform: `translate(-50%, -50%)${token.isBoss ? " scale(1.5)" : ""}${is25d && token.airborne ? ` translateZ(${FLY_ELEVATION_PX}px)` : ""}`,
+                  zIndex: token.isBoss ? 15 : undefined,
                 }}
                 title={token.airborne ? `${token.name} — no ar (voando)` : token.name}
               >
                 <div
-                  className={`relative flex h-full w-full items-center justify-center overflow-hidden rounded border-2 ${token.isEnemy ? "border-red-500 bg-red-950" : "border-sky-400 bg-sky-950"} ${token.selected ? "ring-2 ring-yellow-300" : ""} ${token.outOfRange ? "shadow-[0_0_0_3px_rgba(239,68,68,0.9)]" : ""}`}
+                  className="relative flex h-full w-full items-center justify-center overflow-hidden rounded border-2"
+                  style={{
+                    borderColor: token.isEnemy ? "#b54a3c" : "#4a7aa8",
+                    background: token.isEnemy ? "#2a1410" : "#101c26",
+                    boxShadow: token.isBoss
+                      ? "0 0 0 2.5px rgba(181,74,60,0.85), 0 0 14px rgba(181,74,60,0.55)"
+                      : token.outOfRange
+                        ? "0 0 0 3px rgba(181,74,60,0.9)"
+                        : token.selected
+                          ? "0 0 0 2px #d9b45c"
+                          : undefined,
+                  }}
                 >
                   {token.image ? (
                     <img src={token.image} alt={token.name} className="h-full w-full object-cover" draggable={false} />
@@ -235,41 +297,66 @@ function ArenaGrid({
                 </div>
                 {token.airborne && (
                   <span
-                    className="absolute -top-2 -right-2 z-20 flex items-center gap-0.5 rounded-full bg-sky-950/90 px-1 py-px text-[8px] font-bold text-sky-200 ring-1 ring-sky-400"
+                    className="absolute -top-2 -right-2 z-20 flex items-center gap-0.5 rounded-full bg-bg/90 px-1 py-px text-[8px] font-bold ring-1"
+                    style={{ color: "#7ea6c9", ["--tw-ring-color" as string]: "#4a7aa8" }}
                     aria-label="Voando"
                   >
-                    🪽 AR
+                    <Feather className="size-2.5" /> AR
                   </span>
                 )}
                 {token.hidden && (
                   <span
-                    className="absolute -bottom-2 -right-2 z-20 flex items-center gap-0.5 rounded-full bg-zinc-950/90 px-1 py-px text-[8px] font-bold text-zinc-200 ring-1 ring-zinc-400"
+                    className="absolute -top-2 -left-2 z-20 flex items-center gap-0.5 rounded-full bg-bg/90 px-1 py-px text-[8px] font-bold text-muted ring-1 ring-line"
                     aria-label="Escondido"
                   >
-                    ESCONDIDO
+                    <EyeOff className="size-2.5" /> ESCONDIDO
                   </span>
                 )}
                 {token.rastro && (
                   <span
-                    className="absolute -bottom-2 -right-2 z-20 flex items-center gap-0.5 rounded-full bg-red-950/90 px-1 py-px text-[8px] font-bold text-red-200 ring-1 ring-red-400"
+                    className="absolute -top-2 -left-2 z-20 flex items-center gap-0.5 rounded-full bg-bg/90 px-1 py-px text-[8px] font-bold ring-1"
+                    style={{ color: "#e07a6a", ["--tw-ring-color" as string]: "#b54a3c" }}
                     aria-label="Rastro de Sangue"
                   >
-                    🩸 RASTRO
+                    <Droplet className="size-2.5" /> RASTRO
                   </span>
                 )}
                 {token.revealed && (
                   <span
-                    className="absolute -bottom-2 -left-2 z-20 flex items-center gap-0.5 rounded-full bg-amber-950/90 px-1 py-px text-[8px] font-bold text-amber-200 ring-1 ring-amber-400"
+                    className="absolute -top-2 -left-2 z-20 flex items-center gap-0.5 rounded-full bg-bg/90 px-1 py-px text-[8px] font-bold ring-1"
+                    style={{ color: "#d9b45c", ["--tw-ring-color" as string]: "#b08a3e" }}
                     aria-label="Revelado pelo Batedor"
                   >
-                    👁️ REVELADO
+                    <Eye className="size-2.5" /> REVELADO
                   </span>
                 )}
+                {/* Nome curto + barrinha de HP embaixo do token */}
+                <div className="absolute top-full left-1/2 z-20 mt-0.5 w-[130%] -translate-x-1/2">
+                  <div
+                    className={`truncate rounded-sm bg-bg/70 px-1 text-center leading-tight ${token.isBoss ? "text-[10px] font-bold" : "text-[9px]"}`}
+                    style={{ color: token.isBoss ? "#e8a294" : "#ece8dc" }}
+                  >
+                    {token.name}
+                  </div>
+                  {token.hpPct != null && (
+                    <div className="mx-auto mt-px h-1 w-4/5 overflow-hidden rounded-full bg-bg/80">
+                      <div
+                        className="h-full"
+                        style={{
+                          width: `${Math.max(0, Math.min(100, token.hpPct * 100))}%`,
+                          background: "#b54a3c",
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           ))}
         </div>
       </div>
+      </div>
+    </div>
     </div>
   );
 }
@@ -640,6 +727,8 @@ const nextTurn = usePlatis((s) => s.nextTurn);
         hidden: hidden && role === "mestre",
         rastro: rastro && role !== "mestre" && !revealed,
         revealed,
+        isBoss: id === BOSS_PARTICIPANT_ID,
+        hpPct: maxHp > 0 ? hp / maxHp : null,
         pos: positionOrDefault(id),
       } satisfies ArenaToken;
     })
@@ -670,7 +759,7 @@ const nextTurn = usePlatis((s) => s.nextTurn);
 
   return (
     <div className="grid gap-4 pb-28 lg:grid-cols-[minmax(0,1fr)_320px]">
-      <div className="space-y-4">
+      <div className="flex flex-col gap-4">
         {trap?.armed && (
           <div className="panel p-4">
             <h3 className="font-display text-xl">Armadilha</h3>
@@ -683,10 +772,12 @@ const nextTurn = usePlatis((s) => s.nextTurn);
           </div>
         )}
 
-        <DiceTray last={last} onRoll={rollLoose} />
+        <div className={combatActive ? "max-lg:order-4" : "max-lg:order-1"}>
+          <DiceTray last={last} onRoll={rollLoose} />
+        </div>
 
         {combatActive && (
-          <div className="panel p-3">
+          <div className="panel max-lg:order-1 p-3">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h2 className="font-display text-lg">Arena · 16 × 12</h2>
@@ -763,7 +854,7 @@ const nextTurn = usePlatis((s) => s.nextTurn);
                   <Button
                     key={id}
                     variant={selected ? "secondary" : "ghost"}
-                    className="h-7 px-2 text-[10px]"
+                    className="min-h-10 px-2.5 text-[11px] lg:min-h-7 lg:text-[10px]"
                     disabled={!movable}
                     title={movable ? undefined : "Só o Mestre move este participante — você move só o seu personagem"}
                     onClick={() => setMovingParticipantId(selected ? null : id)}
@@ -818,7 +909,7 @@ const nextTurn = usePlatis((s) => s.nextTurn);
             </div>
             {/* Legenda das áreas nomeadas do mapa (só cenário, sem
                 efeito no combate). */}
-            <div className="mt-1 flex flex-wrap justify-center gap-x-3 gap-y-1 text-[10px] text-muted">
+            <div className="mt-1 hidden flex-wrap justify-center gap-x-3 gap-y-1 text-[10px] text-muted sm:flex">
               {ARENA_MAP_AREAS.map((area) => (
                 <span key={area.id} className="flex items-center gap-1">
                   <span
@@ -921,17 +1012,26 @@ const nextTurn = usePlatis((s) => s.nextTurn);
           </div>
         )}
 
-        {combatMode === "world-boss" && worldBossCombat && <WorldBossCombatPanel />}
+        {combatMode === "world-boss" && worldBossCombat && (
+          <div className="max-lg:order-2"><WorldBossCombatPanel /></div>
+        )}
 
         {combatMode !== "world-boss" && (
-        <div className="panel p-4">
+        <div className="panel max-lg:order-2 p-4">
           <h2 className="font-display text-2xl">Resolução D20</h2>
-          <p className="text-xs text-muted">
-            Atacante e defensor rolam D20. Acerto se o atacante supera o defensor. Empate: ATK vs DEF ou ATK
-            MGC vs RES, depois RES, INT e EST. Critico 15-19 vezes 2, 20 vezes 3. Dano D[ATK] ou D[ATK MGC];
-            habilidades ofensivas 2 + D[atributo]. Contra-ataque se o D20 do defensor for 17 ou mais e maior
-            que o do atacante.
-          </p>
+          <details className="mt-1">
+            <summary className="min-h-9 cursor-pointer py-1.5 text-xs text-muted underline-offset-4 hover:underline">
+              Como resolve — regras resumidas
+            </summary>
+            <p className="text-xs text-muted">
+              Ataque físico: D20 + ATK contra D20 + DEF. Ataque mágico: D20 + ATK MGC contra
+              D20 + RES. Maior total acerta. Crítico do ataque básico: 15–19 ×2, 20 ×3. Dano
+              básico rola D[ATK] ou D[ATK MGC]; habilidade ofensiva causa o dano máximo do
+              atributo + efeito, com crítico no máximo ×2 (habilidade com crítico próprio ou
+              vários golpes não critica). Contra-ataque: defensor tira acima de 13 e atacante
+              abaixo de 8 no D20.
+            </p>
+          </details>
           <div className="mt-3 flex flex-wrap gap-2">
             {role === "mestre" ? (
               <>
@@ -1576,16 +1676,28 @@ const nextTurn = usePlatis((s) => s.nextTurn);
         </div>
         )}
 
-        <div className="panel max-h-72 overflow-auto p-4">
+        <div className="panel max-lg:order-3 max-h-72 overflow-auto p-4">
           <div className="mb-2 flex items-center justify-between gap-2"><h3 className="font-display text-xl">Log</h3><Button size="sm" variant="outline" onClick={clearCombatLog} disabled={log.length === 0}>Limpar Log</Button></div>
           {log.length === 0 && <p className="text-sm text-muted">Aguardando rolagem.</p>}
           <ul className="space-y-2">
-            {log.map((e) => (
-              <li key={e.id} className="text-sm">
-                <span className="mr-2 text-[10px] font-semibold tracking-wide uppercase text-faint">{(e.kind === "hit" ? "DANO" : e.kind === "crit" ? "CRITICO" : e.kind === "heal" ? "CURA" : e.kind === "miss" ? "ERRO" : e.kind === "passive" ? "PASSIVA" : e.kind === "roll" ? "DADO" : e.kind === "system" ? "EFEITO" : e.kind)}</span>
-                {e.text}
-              </li>
-            ))}
+            {log.map((e) => {
+              const st = LOG_KIND_STYLE[e.kind] ?? LOG_KIND_STYLE.system;
+              return (
+                <li
+                  key={e.id}
+                  className={`border-l-2 py-0.5 pl-2 text-sm ${e.kind === "miss" ? "text-muted" : ""} ${e.kind === "crit" ? "font-medium" : ""}`}
+                  style={{ borderColor: st.color, background: st.bg }}
+                >
+                  <span
+                    className="mr-2 text-[10px] font-semibold tracking-wide uppercase"
+                    style={{ color: st.color }}
+                  >
+                    {st.label}
+                  </span>
+                  {logTextWithBoldNumbers(e.text, e.kind === "hit" || e.kind === "crit" || e.kind === "heal")}
+                </li>
+              );
+            })}
           </ul>
         </div>
       </div>
@@ -1601,9 +1713,11 @@ const nextTurn = usePlatis((s) => s.nextTurn);
             <p className="text-xs text-muted">
               {attackerEnemy.kind === "boss" ? "Boss" : "Monstro"} · Nv. {attackerEnemy.level}
             </p>
-            <p className="mt-2 text-sm">HP: {attackerEnemy.current.hp} / {attackerEnemy.stats.hp}</p>
-            <p className="text-sm">MP: {attackerEnemy.current.mp} / {attackerEnemy.stats.mp}</p>
-            <p className="text-sm">EST: {attackerEnemy.current.est} / {attackerEnemy.stats.est}</p>
+            <div className="mt-2 space-y-1.5">
+              <StatBar label="HP" value={attackerEnemy.current.hp} max={attackerEnemy.stats.hp} tone="hp" />
+              <StatBar label="MP" value={attackerEnemy.current.mp} max={attackerEnemy.stats.mp} tone="mp" />
+              <StatBar label="EST" value={attackerEnemy.current.est} max={attackerEnemy.stats.est} tone="est" />
+            </div>
           </div>
         )}
 
@@ -1614,9 +1728,11 @@ const nextTurn = usePlatis((s) => s.nextTurn);
             <p className="text-xs text-muted">
               {defenderEnemy.kind === "boss" ? "Boss" : "Monstro"} · Nv. {defenderEnemy.level}
             </p>
-            <p className="mt-2 text-sm">HP: {defenderEnemy.current.hp} / {defenderEnemy.stats.hp}</p>
-            <p className="text-sm">MP: {defenderEnemy.current.mp} / {defenderEnemy.stats.mp}</p>
-            <p className="text-sm">EST: {defenderEnemy.current.est} / {defenderEnemy.stats.est}</p>
+            <div className="mt-2 space-y-1.5">
+              <StatBar label="HP" value={defenderEnemy.current.hp} max={defenderEnemy.stats.hp} tone="hp" />
+              <StatBar label="MP" value={defenderEnemy.current.mp} max={defenderEnemy.stats.mp} tone="mp" />
+              <StatBar label="EST" value={defenderEnemy.current.est} max={defenderEnemy.stats.est} tone="est" />
+            </div>
           </div>
         )}
           </>

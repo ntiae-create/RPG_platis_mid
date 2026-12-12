@@ -38,7 +38,7 @@ export function WorldBossCard({ boss, detail }: WorldBossCardProps) {
       <button
         type="button"
         onClick={() => setIsFlipped((value) => !value)}
-        className="absolute right-2 top-2 z-30 rounded-full bg-bg/80 px-3 py-1.5 text-xs text-ink shadow-lg backdrop-blur-sm"
+        className="absolute right-2 top-2 z-30 flex min-h-10 items-center rounded-full bg-bg/80 px-3 text-xs text-ink shadow-lg backdrop-blur-sm"
       >
         {isFlipped ? "↩ Voltar" : "↻ Virar"}
       </button>
@@ -83,7 +83,7 @@ export function WorldBossCard({ boss, detail }: WorldBossCardProps) {
               </label>
             )}
           </div>
-<div className="mt-3 relative aspect-[2/3] w-full overflow-hidden rounded-lg bg-background/40">
+<div className="mt-3 relative aspect-[16/10] w-full overflow-hidden rounded-lg bg-background/40 sm:aspect-[2/3]">
             {detail?.image ? (
               <img
                 src={detail.image}

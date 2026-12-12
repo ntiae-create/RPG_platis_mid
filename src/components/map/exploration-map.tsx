@@ -372,7 +372,16 @@ export function ExplorationMap() {
         ))}
 
         {/* Outros jogadores */}
-        {otherPlayers.map((ch) => (
+        {otherPlayers.map((ch, idx) => {
+          // Nome não fica em cima do nome de quem está junto:
+          // quem está perto de outro token (ou de você) sobe uma linha.
+          const near = [
+            ...(self ? [{ x: worldX, y: worldY }] : []),
+            ...otherPlayers.slice(0, idx).map((o) => o.position),
+          ].filter(
+            (o) => Math.abs(o.x - ch.position.x) < 6 && Math.abs(o.y - ch.position.y) < 2.2,
+          ).length;
+          return (
           <g key={ch.id} pointerEvents="none">
             <circle
               cx={ch.position.x}
@@ -382,11 +391,12 @@ export function ExplorationMap() {
               stroke="#0b0f14"
               strokeWidth={0.12}
             />
-            <text x={ch.position.x} y={ch.position.y - 0.9} style={labelStyle(0.95)}>
+            <text x={ch.position.x} y={ch.position.y - 0.9 - near * 1.15} style={labelStyle(0.95)}>
               {ch.name}
             </text>
           </g>
-        ))}
+          );
+        })}
 
         {/* Você */}
         {self && (
@@ -543,8 +553,9 @@ export function ExplorationMap() {
         </Button>
       </div>
 
-      <div className="pointer-events-none absolute bottom-3 left-3 rounded-lg bg-black/70 px-3 py-2 text-xs text-white/80">
-        WASD / setas ou D-pad · mapa 2D · roda do mouse dá zoom
+      <div className="pointer-events-none absolute bottom-28 left-3 rounded-lg bg-black/70 px-3 py-2 text-xs text-white/80 sm:bottom-3">
+        <span className="sm:hidden">D-pad para andar · toque nos botões de zoom</span>
+        <span className="hidden sm:inline">WASD / setas ou D-pad · mapa 2D · roda do mouse dá zoom</span>
       </div>
 
       {!self && (

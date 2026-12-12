@@ -38,7 +38,12 @@ export function WorldPanel() {
               if (!hati) return null;
 
               return (
-                <div key="skoll-hati" className="space-y-2">
+                <details key="skoll-hati" className="group space-y-2">
+                  <summary className="flex min-h-12 cursor-pointer items-center justify-between rounded-md bg-raised/60 px-3 text-sm sm:hidden">
+                    <span className="font-medium">{b.name} e {hati.name}</span>
+                    <span className="text-xs text-muted">Lv.{b.levelStart}+ ▾</span>
+                  </summary>
+                  <div className="hidden space-y-2 group-open:block sm:block">
                   <WorldBossPairCard
                     skoll={b}
                     hati={hati}
@@ -53,12 +58,18 @@ export function WorldPanel() {
                   >
                     Ir ao continente
                   </Button>
-                </div>
+                  </div>
+                </details>
               );
             }
 
             return (
-              <div key={b.id} className="space-y-2">
+              <details key={b.id} className="group space-y-2">
+                <summary className="flex min-h-12 cursor-pointer items-center justify-between rounded-md bg-raised/60 px-3 text-sm sm:hidden">
+                  <span className="font-medium">{b.name}</span>
+                  <span className="text-xs text-muted">Lv.{b.levelStart}+ ▾</span>
+                </summary>
+                <div className="hidden space-y-2 group-open:block sm:block">
                 <WorldBossCard boss={b} detail={worldBossDetail(b.id)} />
                 <Button
                   size="sm"
@@ -68,7 +79,8 @@ export function WorldPanel() {
                 >
                   Ir ao continente
                 </Button>
-              </div>
+                </div>
+              </details>
             );
           })}
         </ul>
@@ -97,7 +109,7 @@ export function WorldPanel() {
                   {d.type} · dif {d.difficulty} · ({d.x},{d.y})
                 </span>
               </span>
-              <Button size="sm" variant="ghost" onClick={() => open(d.continentId)}>
+              <Button size="sm" variant="ghost" className="min-h-10" onClick={() => open(d.continentId)}>
                 Abrir
               </Button>
             </li>

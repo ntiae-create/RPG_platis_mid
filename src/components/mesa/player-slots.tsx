@@ -2,7 +2,7 @@ import { CharacterCard } from "@/components/character/character-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { RACES } from "@/data/races";
-import { ALL_RACE_ITEMS } from "@/data/race-unlock";
+import { RaceItemPicker } from "@/components/mesa/race-item-picker";
 import { CLASSES } from "@/data/classes";
 import type { Character, InventoryItem } from "@/data/types";
 import { usePlatis } from "@/lib/store";
@@ -254,46 +254,22 @@ function GiveItem({ characterId }: { characterId: string }) {
 }
 
 /**
- * Entrega de item de raça (desbloqueio/mudança): o mestre entrega
- * um dos 3 itens específicos de uma raça. Sem troca livre de
- * raça — mudar é do player, consumindo os 3 itens.
+ * Entrega de item de raça (desbloqueio/mudança): lista compacta
+ * recolhida; clicar no item envia direto para este personagem.
+ * Sem troca livre de raça — mudar é do player, com os 3 itens.
  */
 function GiveRaceItem({ characterId }: { characterId: string }) {
   const grantItem = usePlatis((s) => s.grantItem);
-  const [itemId, setItemId] = useState("");
-  const item = ALL_RACE_ITEMS.find((i) => i.id === itemId);
-
   return (
-    <div className="flex gap-1.5">
-      <select
-        className="h-11 min-w-0 flex-1 rounded-md bg-raised px-2 text-sm"
-        value={itemId}
-        onChange={(e) => setItemId(e.target.value)}
-      >
-        <option value="">Item de raça</option>
-        {RACES.map((race) => (
-          <optgroup key={race.id} label={race.name}>
-            {ALL_RACE_ITEMS.filter((i) =>
-              i.id.startsWith(`race-item-${race.id}-`),
-            ).map((i) => (
-              <option key={i.id} value={i.id}>
-                {i.name}
-              </option>
-            ))}
-          </optgroup>
-        ))}
-      </select>
-      <Button
-        size="sm"
-        variant="outline"
-        disabled={!item}
-        onClick={() => {
-          if (item) grantItem(characterId, { ...item });
-        }}
-      >
-        Entregar
-      </Button>
-    </div>
+    <details className="rounded-md bg-raised/60 px-2.5 py-1.5">
+      <summary className="cursor-pointer text-sm">Item de raça</summary>
+      <div className="pt-2">
+        <RaceItemPicker
+          fixedTargetId={characterId}
+          onSend={(item, targetId) => grantItem(targetId, { ...item })}
+        />
+      </div>
+    </details>
   );
 }
 

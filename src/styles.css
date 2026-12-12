@@ -1658,3 +1658,9 @@
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
 }
+
+/* Passada visual 12/12/2026: atmosfera da afinidade fica na borda do
+   formulário de Habilidades; o fundo escurece para o campo ler bem. */
+.skill-affinity-card {
+  box-shadow: inset 0 0 0 999px rgba(9, 10, 8, 0.72);
+}
