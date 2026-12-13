@@ -130,6 +130,45 @@ export function backupToJsonString(backup: PlatisBackupFile): string {
   return JSON.stringify(backup, null, 2);
 }
 
+/** JSON compacto para copiar/colar (menor, sai do WebView pela área de transferência). */
+export function backupToCompactJsonString(backup: PlatisBackupFile): string {
+  return JSON.stringify(backup);
+}
+
+/** Tamanho aproximado do texto do backup, para conferir se copiou inteiro. */
+export function backupTextSizeKb(text: string): string {
+  const kb = new Blob([text]).size / 1024;
+  return kb < 0.1 ? "menos de 0,1 KB" : `${kb.toFixed(1).replace(".", ",")} KB`;
+}
+
+/** Interpreta o texto colado do backup. Mesma validação do arquivo. */
+export function parseBackupText(
+  text: string,
+): { ok: true; data: PlatisBackupFile } | { ok: false; error: string } {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return { ok: false, error: "Cole o texto do backup antes de restaurar." };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return {
+      ok: false,
+      error:
+        "Texto inválido: não é um backup legível. Confira se copiou o texto inteiro.",
+    };
+  }
+  return validateBackupPayload(parsed);
+}
+
+/** Restaura a partir do texto colado. Texto inválido não toca no estado. */
+export function restoreFromBackupText(text: string): RestoreResult {
+  const parsed = parseBackupText(text);
+  if (!parsed.ok) return parsed;
+  return restoreFromBackupObject(parsed.data);
+}
+
 export function downloadBackupFile(json: string, filename: string): void {
   const blob = new Blob([json], { type: "application/json;charset=utf-8" });
   const url = URL.createObjectURL(blob);
