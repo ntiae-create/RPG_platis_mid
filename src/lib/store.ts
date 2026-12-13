@@ -798,7 +798,7 @@ type AppState = {
   setCombatXpAward: (n: number) => void;
   awardCombatXp: () => void;
 
-  sendChat: (text: string) => void;
+  sendChat: (text: string, fromName?: string) => void;
   buyMysteryBox: () => void;
   equipItem: (itemId: string) => void;
   equipItemFor: (characterId: string, itemId: string) => void;
@@ -9460,7 +9460,7 @@ export const usePlatis = create<AppState>()(
         });
       },
 
-      sendChat: (text) => {
+      sendChat: (text, fromName) => {
         const t = text.trim();
         if (!t) return;
         const self = get().selfId ? get().characters[get().selfId!] : null;
@@ -9469,8 +9469,10 @@ export const usePlatis = create<AppState>()(
             ...get().chat,
             {
               id: uid("msg"),
-              from: self?.name ?? (get().role === "mestre" ? "Mestre" : "Jogador"),
-              fromId: get().selfId ?? "anon",
+              // Mensagem recebida traz o nome de quem mandou; sem
+              // ele (cliente antigo), cai no nome local como antes.
+              from: fromName ?? self?.name ?? (get().role === "mestre" ? "Mestre" : "Jogador"),
+              fromId: fromName ? "remoto" : (get().selfId ?? "anon"),
               text: t,
               at: Date.now(),
             },

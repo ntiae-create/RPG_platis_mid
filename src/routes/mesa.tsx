@@ -6,7 +6,7 @@ import { CombatPanel } from "@/components/combat/combat-panel";
 import { InventoryPanel } from "@/components/inventory/inventory-panel";
 import { ContinentGrid } from "@/components/map/continent-grid";
 import { WorldMap } from "@/components/map/world-map";
-import { ChatPanel } from "@/components/mesa/chat-panel";
+import { ChatBubble } from "@/components/mesa/chat-bubble";
 import { CtePanel } from "@/components/mesa/cte-panel";
 import { MasterPanel } from "@/components/mesa/master-panel";
 import { MesaShell } from "@/components/mesa/shell";
@@ -357,10 +357,13 @@ function Mesa() {
           }));
         }
 
-        if (channel === "state" && typeof data === "object" && data !== null && "type" in data && "text" in data) {
-          const message = data as { type: string; text: string };
+        // Chat da mesa: aceita nos dois canais (clientes antigos
+        // mandavam pelo "state"); o envio novo vai pelo confiável,
+        // para a mensagem não sumir em silêncio.
+        if ((channel === "state" || channel === "reliable") && typeof data === "object" && data !== null && "type" in data && "text" in data) {
+          const message = data as { type: string; text: string; from?: string };
           if (message.type === "chat") {
-            usePlatis.getState().sendChat(message.text);
+            usePlatis.getState().sendChat(message.text, message.from);
           }
         }
 
@@ -593,11 +596,11 @@ function Mesa() {
   if (!ch) return null;
 
   return (
+    <>
     <MesaShell
       sidebar={
         <div className="space-y-3">
           <CharacterCard character={ch} />
-          <ChatPanel onSend={(text) => { p2pRef.current?.broadcast({ type: "chat", text }); }} />
           <Button variant="ghost" className="w-full text-muted" onClick={() => nav({ to: "/" })}>
             Sair para o átrio
           </Button>
@@ -748,5 +751,11 @@ function Mesa() {
         </div>
       )}
     </MesaShell>
+    <ChatBubble
+      onSend={(text) => {
+        p2pRef.current?.send({ type: "chat", text, from: ch.name });
+      }}
+    />
+    </>
   );
 }
