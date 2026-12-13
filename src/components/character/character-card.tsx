@@ -81,7 +81,13 @@ export function CharacterCard({
         <button
           type="button"
           onClick={onImageClick}
-          className="relative aspect-[16/10] w-full overflow-hidden rounded-lg lg:aspect-[2/3]"
+          className={cn(
+            "relative w-full overflow-hidden rounded-lg lg:aspect-[2/3]",
+            // Na ficha, o retrato vertical precisa de altura para não
+            // virar uma faixa cortando cabeça/corpo no celular. Cards
+            // compactos (batalha/slots) mantêm a faixa enxuta.
+            compact ? "aspect-[16/10]" : "aspect-[3/4]",
+          )}
         >
           <RacePortrait
             src={resolveCharacterImage(character.image) || racePortrait}
