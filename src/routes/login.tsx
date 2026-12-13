@@ -3,6 +3,17 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { authClient } from "@/lib/auth/client";
+import { waitForSession } from "@/lib/auth/wait-session";
+
+const LAST_EMAIL_KEY = "platis-login-email";
+
+function lastEmail(): string {
+  try {
+    return window.sessionStorage.getItem(LAST_EMAIL_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
 
 export const Route = createFileRoute("/login")({
   component: LoginPage,
@@ -13,7 +24,7 @@ function LoginPage() {
 
   const [mode, setMode] = useState<"login" | "signup">("login");
   const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(lastEmail);
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -22,6 +33,11 @@ function LoginPage() {
     event.preventDefault();
     setError("");
     setLoading(true);
+    try {
+      window.sessionStorage.setItem(LAST_EMAIL_KEY, email);
+    } catch {
+      /* storage indisponível — segue sem lembrar o e-mail */
+    }
 
     try {
       if (mode === "signup") {
@@ -47,6 +63,18 @@ function LoginPage() {
           setError(result.error.message || "E-mail ou senha inválidos.");
           return;
         }
+      }
+
+      // Só sai da tela de login quando a sessão está legível de verdade.
+      // No APK (WebView) o cookie pode demorar a assentar; navegar antes
+      // fazia a tela inicial ler "deslogado" e voltar pra cá com os campos
+      // limpos ("às vezes clicar de novo entra").
+      const session = await waitForSession(() => authClient.getSession());
+      if (!session) {
+        setError(
+          "Login aceito, mas a sessão não confirmou. Toque em Entrar de novo.",
+        );
+        return;
       }
 
       nav({ to: "/" });

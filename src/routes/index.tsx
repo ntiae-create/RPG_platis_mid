@@ -1,8 +1,11 @@
 import { PersistGate } from "@/components/persist-gate";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { usePlatis } from "@/lib/store";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
+import { authClient, authEnabled } from "@/lib/auth/client";
+import { waitForSession } from "@/lib/auth/wait-session";
 import { RACES } from "@/data/races";
 import { CLASSES } from "@/data/classes";
 import { CONTINENTS, BOSSES } from "@/data/world";
@@ -24,18 +27,35 @@ function Landing() {
   const selfId = usePlatis((s) => s.selfId);
   const resetAll = usePlatis((s) => s.resetAll);
   const { user, isPending } = useCurrentUserState();
+  const [checking, setChecking] = useState(false);
 
-  function enter(role: "jogador" | "mestre") {
+  async function enter(role: "jogador" | "mestre") {
     setRole(role);
 
-    if (isPending) return;
-
-    if (!user) {
-      nav({ to: "/login" });
+    if (user) {
+      nav({ to: selfId ? "/mesa" : "/criar" });
       return;
     }
 
-    nav({ to: selfId ? "/mesa" : "/criar" });
+    // Sessão ainda resolvendo (ou store velho de antes do login, comum no
+    // APK/WebView): confirma no servidor antes de mandar pro login, em vez
+    // de clique silencioso ou bounce com campos limpos.
+    if (authEnabled) {
+      setChecking(true);
+      try {
+        const session = await waitForSession(() => authClient.getSession(), {
+          attempts: isPending ? 6 : 3,
+        });
+        if (session) {
+          nav({ to: selfId ? "/mesa" : "/criar" });
+          return;
+        }
+      } finally {
+        setChecking(false);
+      }
+    }
+
+    nav({ to: "/login" });
   }
 
   return (
@@ -56,10 +76,10 @@ function Landing() {
             <Stat n={BOSSES.length} l="Bosses" />
           </dl>
           <div className="flex flex-col gap-2 sm:flex-row">
-            <Button size="lg" onClick={() => enter("jogador")}>
-              Entrar como jogador
+            <Button size="lg" disabled={checking} onClick={() => enter("jogador")}>
+              {checking ? "Verificando sessão..." : "Entrar como jogador"}
             </Button>
-            <Button size="lg" variant="secondary" onClick={() => enter("mestre")}>
+            <Button size="lg" variant="secondary" disabled={checking} onClick={() => enter("mestre")}>
               Entrar como mestre
             </Button>
           </div>
