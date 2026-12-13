@@ -1,5 +1,10 @@
 apply plugin: 'com.android.application'
 
+// Assinatura fixa do APK: a chave vive como segredo no GitHub Actions e
+// chega por variáveis de ambiente (ver workflow). Sem as variáveis, nada
+// muda — o build segue assinado com a chave de debug padrão da máquina.
+def platisKeystorePath = System.getenv('PLATIS_KEYSTORE_PATH')
+
 android {
     namespace = "com.platis.rpg"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -16,10 +21,29 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (platisKeystorePath) {
+            platis {
+                storeFile file(platisKeystorePath)
+                storePassword System.getenv('PLATIS_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('PLATIS_KEY_ALIAS') ?: 'platis'
+                keyPassword System.getenv('PLATIS_KEY_PASSWORD')
+                storeType 'PKCS12'
+            }
+        }
+    }
     buildTypes {
+        debug {
+            if (platisKeystorePath) {
+                signingConfig signingConfigs.platis
+            }
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            if (platisKeystorePath) {
+                signingConfig signingConfigs.platis
+            }
         }
     }
 }
