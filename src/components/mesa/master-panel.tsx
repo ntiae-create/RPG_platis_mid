@@ -19,6 +19,7 @@ import {
 import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { usePlatis } from "@/lib/store";
+import { isSpecialRita, resolveCharacterImage } from "@/lib/special-characters/rita-summon";
 import { SKILL_COMMANDS, SKILL_COMMAND_CATEGORIES } from "@/data/skill-commands";
 import { STATUS_EFFECTS } from "@/data/types";
 import { RACES } from "@/data/races";
@@ -143,6 +144,9 @@ export function MasterPanel({
   const slots = usePlatis((s) => s.slots);
   const characters = usePlatis((s) => s.characters);
   const npcs = usePlatis((s) => s.npcs);
+  // Rita é suporte temporário do Chamado Temporal, não NPC da mesa:
+  // fora de qualquer lista/select de personagens.
+  const visibleNpcs = Object.values(npcs).filter((npc) => !isSpecialRita(npc));
   const createNpc = usePlatis((s) => s.createNpc);
   const addNpcToCombat = usePlatis((s) => s.addNpcToCombat);
   const updateNpc = usePlatis((s) => s.updateNpc);
@@ -375,7 +379,7 @@ const updateCombatEnemySkill = usePlatis((s) => s.updateCombatEnemySkill);
             <p className="text-sm text-muted">Nenhum personagem disponível para enviar.</p>
           ) : Object.values(characters).filter((c) => c.isMaster && !npcs[c.id]).map((character) => (
             <div key={character.id} className="flex items-center gap-3 rounded-md border border-line p-3">
-              {character.image && <img src={character.image} alt={character.name} className="h-12 w-12 rounded-md object-cover" />}
+              {character.image && <img src={resolveCharacterImage(character.image)} alt={character.name} className="h-12 w-12 rounded-md object-cover" />}
               <div className="min-w-0 flex-1">
                 <p className="font-semibold">{character.name}</p>
                 <p className="text-xs text-muted">Nível {character.level}</p>
@@ -385,12 +389,12 @@ const updateCombatEnemySkill = usePlatis((s) => s.updateCombatEnemySkill);
           ))}
         </div>
         <div className="panel space-y-3 p-4">
-          <h2 className="font-display text-2xl">NPCs cadastrados ({Object.keys(npcs).length})</h2>
-          {Object.values(npcs).length === 0 && <p className="text-sm text-muted">Nenhum NPC cadastrado ainda.</p>}
-          {Object.values(npcs).map((npc) => (
+          <h2 className="font-display text-2xl">NPCs cadastrados ({visibleNpcs.length})</h2>
+          {visibleNpcs.length === 0 && <p className="text-sm text-muted">Nenhum NPC cadastrado ainda.</p>}
+          {visibleNpcs.map((npc) => (
             <div key={npc.id} className="rounded-md border border-line p-3">
               <div className="flex items-start gap-3">
-                {npc.image && <img src={npc.image} alt={npc.name} className="h-16 w-16 rounded-md object-cover" />}
+                {npc.image && <img src={resolveCharacterImage(npc.image)} alt={npc.name} className="h-16 w-16 rounded-md object-cover" />}
                 <div className="min-w-0 flex-1">
                   <h3 className="font-semibold">{npc.name}</h3>
                   <p className="text-sm text-muted">Nível {npc.level} · XP {npc.xp}</p>
@@ -1256,7 +1260,7 @@ const updateCombatEnemySkill = usePlatis((s) => s.updateCombatEnemySkill);
                 if (!ch) return null;
                 return <option key={ch.id} value={ch.id}>{ch.name} — Nv. {ch.level}</option>;
               })}
-              {Object.values(npcs).map((npc) => (
+              {visibleNpcs.map((npc) => (
                 <option key={npc.id} value={npc.id}>{npc.name} (NPC) — Nv. {npc.level}</option>
               ))}
             </select>
@@ -1282,7 +1286,7 @@ const updateCombatEnemySkill = usePlatis((s) => s.updateCombatEnemySkill);
                 const ch = id ? characters[id] : null;
                 return ch ? [{ id: ch.id, name: `${ch.name} — Nv. ${ch.level}` }] : [];
               }),
-              ...Object.values(npcs).map((npc) => ({
+              ...visibleNpcs.map((npc) => ({
                 id: npc.id,
                 name: `${npc.name} (NPC) — Nv. ${npc.level}`,
               })),
@@ -1338,7 +1342,7 @@ const updateCombatEnemySkill = usePlatis((s) => s.updateCombatEnemySkill);
             <select className="w-full rounded-md border border-line bg-bg px-3 py-2 text-sm" value={itemFormTarget} onChange={(e) => setItemFormTarget(e.target.value)}>
               <option value="">Selecione um personagem</option>
               {slots.map((id) => { if (!id) return null; const ch = characters[id]; if (!ch) return null; return <option key={ch.id} value={ch.id}>{ch.name} — Nv. {ch.level}</option>; })}
-              {Object.values(npcs).map((npc) => (<option key={npc.id} value={npc.id}>{npc.name} (NPC) — Nv. {npc.level}</option>))}
+              {visibleNpcs.map((npc) => (<option key={npc.id} value={npc.id}>{npc.name} (NPC) — Nv. {npc.level}</option>))}
             </select>
           </label>
           <Button onClick={createItem} disabled={!itemFormName.trim() || !itemFormTarget}>Criar e entregar item</Button>
@@ -1371,7 +1375,7 @@ const updateCombatEnemySkill = usePlatis((s) => s.updateCombatEnemySkill);
                 if (!character) return null;
                 return <option key={character.id} value={character.id}>{character.name} (Player) — Nv. {character.level}</option>;
               })}
-              {Object.values(npcs).map((npc) => (
+              {visibleNpcs.map((npc) => (
                 <option key={npc.id} value={npc.id}>{npc.name} (NPC) — Nv. {npc.level}</option>
               ))}
             </select>
@@ -1410,7 +1414,7 @@ const updateCombatEnemySkill = usePlatis((s) => s.updateCombatEnemySkill);
                 if (!character) return null;
                 return <option key={character.id} value={character.id}>{character.name} (Player)</option>;
               })}
-              {Object.values(npcs).map((npc) => (
+              {visibleNpcs.map((npc) => (
                 <option key={npc.id} value={npc.id}>{npc.name} (NPC)</option>
               ))}
             </select>
@@ -1886,17 +1890,17 @@ const updateCombatEnemySkill = usePlatis((s) => s.updateCombatEnemySkill);
         <HeartPulse className="size-6 shrink-0 text-emerald-300" />
         <div className="min-w-0 flex-1">
           <p className="font-medium">Curar todos os personagens</p>
-          <p className="text-xs text-muted">HP cheio da party inteira (só HP; MP/EST/SAN não mudam).</p>
+          <p className="text-xs text-muted">HP, MP, EST e Sanidade cheios da party inteira.</p>
           {healAllMessage && <p className="mt-1 text-xs font-medium text-emerald-300">{healAllMessage}</p>}
         </div>
         <Button
           onClick={() => {
-            if (!window.confirm("Curar todos os personagens da mesa com HP cheio?")) return;
+            if (!window.confirm("Curar todos os personagens da mesa com HP, MP, EST e Sanidade cheios?")) return;
             const healed = healAllCharacters();
             setHealAllMessage(
               healed > 0
                 ? `${healed} personagem(ns) curado(s).`
-                : "Todo mundo já estava com HP cheio.",
+                : "Todo mundo já estava com tudo cheio.",
             );
           }}
         >

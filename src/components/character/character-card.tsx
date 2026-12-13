@@ -10,6 +10,7 @@ import type { Character, StatKey } from "@/data/types";
 import { finalStats, skillSlots } from "@/lib/stats";
 import { cn } from "@/lib/utils";
 import { getCardRarity } from "@/lib/card-rarity";
+import { resolveCharacterImage } from "@/lib/special-characters/rita-summon";
 
 const ATTRS: StatKey[] = ["atk", "atkMgc", "def", "res", "agi", "int"];
 
@@ -83,7 +84,7 @@ export function CharacterCard({
           className="relative aspect-[16/10] w-full overflow-hidden rounded-lg lg:aspect-[2/3]"
         >
           <RacePortrait
-            src={character.image?.trim() || racePortrait}
+            src={resolveCharacterImage(character.image) || racePortrait}
             name={race?.name ?? character.name}
             className="size-full object-cover object-top lg:object-contain"
           />

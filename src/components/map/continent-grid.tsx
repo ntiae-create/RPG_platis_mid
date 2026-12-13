@@ -12,6 +12,7 @@ import {
 } from "@/lib/store";
 import { Button } from "@/components/ui/button";
 import { finalStats } from "@/lib/stats";
+import { resolveCharacterImage } from "@/lib/special-characters/rita-summon";
 import {
   ArrowDown,
   ArrowLeft,
@@ -741,7 +742,7 @@ export function ContinentGrid() {
         drawToken(
           col,
           row,
-          ch.image,
+          resolveCharacterImage(ch.image),
           ch.name,
           e.id === selfId,
           "#3a3a32",
@@ -789,7 +790,7 @@ export function ContinentGrid() {
         drawToken(
           col,
           row,
-          e.image,
+          resolveCharacterImage(e.image),
           e.name,
           false,
           color,

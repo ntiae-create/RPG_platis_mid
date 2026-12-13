@@ -80,6 +80,7 @@ import {
   emptyBattleState,
   emptyDayState,
   findRitaId,
+  isSpecialRita,
   recordParticipation,
   ritaAscensao,
   ritaAscensaoDiscount,
@@ -804,7 +805,7 @@ type AppState = {
   unequipItemFor: (characterId: string, slot: "arma" | "armadura" | "botas" | "reliquia" | "colar") => void;
   useItemFor: (characterId: string, itemId: string) => void;
   restoreVitals: (characterId: string) => void;
-  /** Mestre: HP cheio de todos os personagens da mesa (só HP). Retorna quantos foram curados. */
+  /** Mestre: HP, MP, EST e Sanidade cheios de todos os personagens da mesa. Retorna quantos foram restaurados. */
   healAllCharacters: () => number;
   unequipItem: (slot: "arma" | "armadura" | "botas" | "reliquia" | "colar") => void;
   discardItem: (itemId: string) => void;
@@ -1515,9 +1516,12 @@ function sweepServos(s: {
   return sweepByClassId(s, SERVO_CLASS_ID);
 }
 
-/** Varre todos os temporários (Servos do Necromante + invocações do
- * Invocador + projetos do Artífice + Clones do Duelista) — usado no
- * início/fim do combate. */
+/** Rita: mesmo padrão dos temporários — suporte do Chamado Temporal
+ * com classId marcador "atemporal" (fora do catálogo, só ela tem).
+ * Não é personagem da party: início/fim do combate varrem qualquer
+ * Rita restante para ela não ficar em lista de personagens/NPCs nem
+ * ser selecionável para aliados/inimigos; a próxima invocação cria
+ * uma nova (vitais cheios, limites no contador diário). */
 function sweepTemporaries(s: {
   characters: Record<string, Character>;
   npcs: Record<string, Character>;
@@ -1527,9 +1531,10 @@ function sweepTemporaries(s: {
   const summons = sweepByClassId(servos, SUMMON_CLASS_ID);
   const projects = sweepByClassId(summons, PROJECT_CLASS_ID);
   const clones = sweepByClassId(projects, CLONE_CLASS_ID);
+  const rita = sweepByClassId(clones, "atemporal");
   return {
-    ...clones,
-    removedIds: [...servos.removedIds, ...summons.removedIds, ...projects.removedIds, ...clones.removedIds],
+    ...rita,
+    removedIds: [...servos.removedIds, ...summons.removedIds, ...projects.removedIds, ...clones.removedIds, ...rita.removedIds],
   };
 }
 
@@ -1668,7 +1673,8 @@ export const usePlatis = create<AppState>()(
       addNpcToCombat: (npcId) => set((s) => {
         if (s.combatMode === "world-boss") return s;
         const npc = s.npcs[npcId];
-        if (!npc || npc.current.hp <= 0) return s;
+        // Rita não é selecionável: só entra pelo Chamado Temporal.
+        if (!npc || npc.current.hp <= 0 || isSpecialRita(npc)) return s;
         const alreadyIncluded = s.combatParticipants.includes(npcId);
         const existingCharacter = s.characters[npcId];
         const characters = existingCharacter
@@ -1706,7 +1712,8 @@ export const usePlatis = create<AppState>()(
         const s = get();
         if (s.combatMode === "world-boss") return;
         const npc = s.npcs[npcId];
-        if (!npc || npc.current.hp <= 0) return;
+        // Rita não é selecionável: só entra pelo Chamado Temporal.
+        if (!npc || npc.current.hp <= 0 || isSpecialRita(npc)) return;
         const stats = finalStats(npc);
         const id = uid("enemy");
         const enemy = {
@@ -5853,8 +5860,22 @@ export const usePlatis = create<AppState>()(
               delete positions[ritaId];
               const movement = { ...initial.combatMovement };
               delete movement[ritaId];
+              // Some sem deixar personagem para trás: sai também de
+              // characters/npcs (não é party, não fica em lista
+              // nenhuma). A próxima invocação cria uma nova.
+              const characters = { ...initial.characters };
+              delete characters[ritaId];
+              const npcs = { ...initial.npcs };
+              delete npcs[ritaId];
               set({
                 ritaBattle: next,
+                characters,
+                npcs,
+                combatNpcIds: initial.combatNpcIds.filter(
+                  (id) => id !== ritaId,
+                ),
+                defenderId:
+                  initial.defenderId === ritaId ? null : initial.defenderId,
                 combatParticipants: initial.combatParticipants.filter(
                   (id) => id !== ritaId,
                 ),
@@ -6625,9 +6646,9 @@ export const usePlatis = create<AppState>()(
           return;
         }
 
-        // Necromante/Invocador/Artífice: temporários são varridos —
-        // somem no fim do combate (não voltam para a lista de NPCs
-        // como a Rita).
+        // Temporários são varridos — somem no fim do combate e não
+        // voltam para lista nenhuma (inclusive a Rita: suporte do
+        // Chamado Temporal, não personagem da party).
         const swept = sweepTemporaries(s);
         const characters = { ...swept.characters };
         const npcs = { ...swept.npcs };
@@ -9714,12 +9735,18 @@ export const usePlatis = create<AppState>()(
         for (const characterId of targetIds) {
           const ch = get().characters[characterId];
           if (!ch) continue;
-          const maxHp = finalStats(ch).hp;
-          if (ch.current.hp < maxHp) healed += 1;
-          // Só HP: MP/EST/SAN ficam como estão.
-          get().patchCharacter(characterId, {
-            current: { ...ch.current, hp: maxHp },
-          });
+          const st = finalStats(ch);
+          const full = { hp: st.hp, mp: st.mp, est: st.est, san: st.san };
+          if (
+            ch.current.hp < full.hp ||
+            ch.current.mp < full.mp ||
+            ch.current.est < full.est ||
+            ch.current.san < full.san
+          ) {
+            healed += 1;
+          }
+          // Restaura tudo: HP, MP, EST e Sanidade cheios (decisão do Jota).
+          get().patchCharacter(characterId, { current: full });
           // Caído curado no meio da luta volta a participar.
           rejoinCombatAfterHeal(get, set, characterId);
         }
@@ -9729,7 +9756,7 @@ export const usePlatis = create<AppState>()(
               id: uid("lg"),
               at: Date.now(),
               kind: "heal" as const,
-              text: "O Mestre curou todos os personagens (HP cheio).",
+              text: "O Mestre curou todos os personagens (HP, MP, EST e Sanidade cheios).",
             }, ...get().combatLog].slice(0, 80),
           });
         }

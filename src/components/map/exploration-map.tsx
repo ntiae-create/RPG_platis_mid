@@ -24,6 +24,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { usePlatis } from "@/lib/store";
+import { isSpecialRita } from "@/lib/special-characters/rita-summon";
 import {
   CONTINENT_BY_ID,
   WORLD_CITIES,
@@ -266,6 +267,8 @@ export function ExplorationMap() {
     () =>
       Object.values(characters).filter(
         (ch) =>
+          // Rita é suporte temporário de batalha, não anda no mapa.
+          !isSpecialRita(ch) &&
           ch.id !== selfId &&
           ch.position.continentId ===
             (self?.position.continentId ?? continentId) &&

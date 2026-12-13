@@ -14,6 +14,8 @@ import {
   localDayKey,
   recordParticipation,
   recordSkillUse,
+  RITA_PORTRAIT,
+  resolveCharacterImage,
   ritaAscensaoDiscount,
   ritaOnAllySkillUsed,
   saveDayState,
@@ -176,4 +178,34 @@ test("Ascensão: cada pilha desconta 1 MP, sem passar do custo", () => {
 test("Ascensão: sem entrada armada, desconto 0", () => {
   const state: PassiveCombatState = { entries: [] };
   assert.equal(ritaAscensaoDiscount(state, "rita-1", 10), 0);
+});
+
+test("retrato: sentinela curta na ficha resolve para a data URI", () => {
+  // A ficha guarda só a sentinela (não incha a sincronização P2P).
+  assert.equal(RITA_PORTRAIT, "rita-portrait");
+  const resolved = resolveCharacterImage(RITA_PORTRAIT);
+  assert.ok(resolved?.startsWith("data:image/jpeg;base64,"));
+  assert.ok((resolved?.length ?? 0) > 10000);
+});
+
+test("retrato: caminho antigo /portraits/rita.jpg resolve para a imagem nova", () => {
+  assert.equal(
+    resolveCharacterImage("/portraits/rita.jpg"),
+    resolveCharacterImage(RITA_PORTRAIT),
+  );
+});
+
+test("retrato: imagem comum passa intacta e vazio vira undefined", () => {
+  assert.equal(
+    resolveCharacterImage("/portraits/humano_masculino.jpg"),
+    "/portraits/humano_masculino.jpg",
+  );
+  assert.equal(
+    resolveCharacterImage("https://exemplo.com/foto.png"),
+    "https://exemplo.com/foto.png",
+  );
+  assert.equal(resolveCharacterImage(""), undefined);
+  assert.equal(resolveCharacterImage("   "), undefined);
+  assert.equal(resolveCharacterImage(null), undefined);
+  assert.equal(resolveCharacterImage(undefined), undefined);
 });

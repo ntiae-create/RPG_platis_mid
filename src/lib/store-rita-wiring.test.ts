@@ -17,6 +17,7 @@ import {
   RITA_ENTRY_PARADOXO,
   RITA_PORTRAIT,
   findRitaId,
+  isSpecialRita,
 } from "./special-characters/rita-summon.ts";
 import { applyDamage } from "./combat.ts";
 import { ritaKit } from "../data/character-kits/rita.ts";
@@ -302,4 +303,97 @@ test("NPC Rita antigo/genérico ganha retrato e identidade dela ao ser invocado"
   assert.equal(rita.raceId, "chronums");
   assert.equal(rita.classId, "atemporal");
   assert.ok(rita.current.hp > 0);
+});
+
+test("isSpecialRita: só a Rita especial, player chamado Rita não é escondido", () => {
+  assert.equal(isSpecialRita({ name: "Rita", raceId: "chronums", classId: "atemporal" }), true);
+  assert.equal(isSpecialRita({ name: "Rita", image: RITA_PORTRAIT }), true);
+  assert.equal(isSpecialRita({ name: "Rita", image: "/portraits/rita.jpg" }), true);
+  assert.equal(isSpecialRita({ name: "Rita", raceId: "humano", classId: "mago" }), false);
+  assert.equal(isSpecialRita({ name: "Aldo", raceId: "chronums", classId: "atemporal" }), false);
+  assert.equal(isSpecialRita(null), false);
+  assert.equal(isSpecialRita(undefined), false);
+});
+
+test("Rita invocada está no combate, mas não é selecionável nem ocupa slot", () => {
+  fresh();
+  startBattle();
+  assert.equal(api().summonRita(), true);
+  const rid = ritaId();
+  assert.ok(rid);
+  // Dentro do combate ela aparece normalmente (participante/token/card).
+  assert.ok(api().combatParticipants.includes(rid));
+  assert.ok(api().characters[rid]);
+  // Não ocupa slot da party.
+  assert.ok(!api().slots.includes(rid));
+  // Não é selecionável para aliados nem inimigos.
+  const participantsBefore = [...api().combatParticipants];
+  api().addNpcToCombat(rid);
+  assert.deepEqual(api().combatParticipants, participantsBefore);
+  api().addNpcAsEnemy(rid);
+  assert.ok(
+    !Object.values(api().combatEnemies).some((e) => e.name === "Rita"),
+    "Rita não entra como inimigo",
+  );
+});
+
+test("depois dos 3 turnos a Rita some sem deixar personagem para trás", () => {
+  fresh();
+  startBattle();
+  assert.equal(api().summonRita(), true);
+  const rid = ritaId();
+  assert.ok(rid);
+  for (let i = 0; i < 3; i++) {
+    usePlatis.setState({ attackerId: rid });
+    api().nextTurn();
+  }
+  assert.ok(!api().combatParticipants.includes(rid), "fora dos participantes");
+  assert.equal(api().characters[rid], undefined, "fora de characters");
+  assert.equal(api().npcs[rid], undefined, "fora de npcs (lista nenhuma)");
+  assert.ok(!api().combatNpcIds.includes(rid));
+  // Limites intactos: participação contou 1x hoje.
+  assert.equal(api().ritaSummonDay.participations, 1);
+});
+
+test("fim do combate varre a Rita; próxima batalha invoca de novo", () => {
+  fresh();
+  startBattle();
+  assert.equal(api().summonRita(), true);
+  const rid = ritaId();
+  assert.ok(rid);
+  api().endCombat();
+  assert.equal(api().characters[rid], undefined);
+  assert.equal(api().npcs[rid], undefined);
+  assert.equal(api().ritaSummonDay.participations, 1);
+  // Nova batalha: Chamado funciona de novo (2ª participação do dia).
+  api().startCombat();
+  assert.equal(api().combatActive, true);
+  assert.equal(api().summonRita(), true);
+  assert.ok(ritaId());
+  assert.equal(api().ritaSummonDay.participations, 2);
+});
+
+test("Rita salva de antes é varrida no início do combate e não é selecionável", () => {
+  fresh();
+  const saved = createCharacter({
+    name: "Rita",
+    gender: "feminino",
+    raceId: "chronums",
+    classId: "atemporal",
+    affinityId: "luz",
+  });
+  const savedRita = { ...saved, image: RITA_PORTRAIT, current: { hp: 70, mp: 65, est: 55, san: 100 } };
+  usePlatis.setState((s) => ({
+    npcs: { ...s.npcs, [savedRita.id]: structuredClone(savedRita) },
+    characters: { ...s.characters, [savedRita.id]: structuredClone(savedRita) },
+  }));
+  // Nem antes da batalha ela é selecionável para um dos lados.
+  api().addNpcToCombat(savedRita.id);
+  assert.ok(!api().combatParticipants.includes(savedRita.id));
+  api().addNpcAsEnemy(savedRita.id);
+  assert.ok(!Object.values(api().combatEnemies).some((e) => e.name === "Rita"));
+  startBattle();
+  assert.equal(api().npcs[savedRita.id], undefined, "varrida de npcs");
+  assert.equal(api().characters[savedRita.id], undefined, "varrida de characters");
+  assert.ok(!api().combatParticipants.includes(savedRita.id));
 });

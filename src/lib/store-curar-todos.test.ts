@@ -1,6 +1,6 @@
 /**
- * Botão do mestre "Curar todos" (12/12/2026): HP cheio da party
- * inteira, só HP, com caído voltando ao combate.
+ * Botão do mestre "Curar todos" (12/12/2026): HP, MP, EST e
+ * Sanidade cheios da party inteira, com caído voltando ao combate.
  *
  *   node --test --loader /tmp/alias-loader.mjs src/lib/store-curar-todos.test.ts
  */
@@ -24,7 +24,7 @@ function makeChar(name: string, hp: number, isMaster = false): Character {
   return { ...ch, current: { hp, mp: 3, est: 4, san: 5 } };
 }
 
-test("mestre cura HP de todos os personagens da mesa, sem mexer MP/EST/SAN", () => {
+test("mestre restaura HP, MP, EST e Sanidade de todos os personagens da mesa", () => {
   const master = makeChar("Mestre", 2, true);
   const playerA = makeChar("Player A", 1);
   const playerB = makeChar("Player B", 0);
@@ -53,12 +53,14 @@ test("mestre cura HP de todos os personagens da mesa, sem mexer MP/EST/SAN", () 
   assert.equal(api().healAllCharacters(), 3);
   for (const ch of [master, playerA, playerB]) {
     const healed = api().characters[ch.id];
-    assert.equal(healed.current.hp, finalStats(ch).hp, `${ch.name} com HP cheio`);
-    assert.equal(healed.current.mp, 3);
-    assert.equal(healed.current.est, 4);
-    assert.equal(healed.current.san, 5);
+    const st = finalStats(ch);
+    assert.equal(healed.current.hp, st.hp, `${ch.name} com HP cheio`);
+    assert.equal(healed.current.mp, st.mp, `${ch.name} com MP cheio`);
+    assert.equal(healed.current.est, st.est, `${ch.name} com EST cheio`);
+    assert.equal(healed.current.san, st.san, `${ch.name} com Sanidade cheia`);
   }
   assert.equal(api().characters[foraDaMesa.id].current.hp, 1, "fora da mesa não cura");
+  assert.equal(api().characters[foraDaMesa.id].current.mp, 3, "fora da mesa não restaura MP");
   assert.ok(api().combatParticipants.includes(playerB.id), "caído curado volta ao combate");
   assert.match(api().combatLog[0]?.text ?? "", /curou todos os personagens/);
 });
@@ -70,4 +72,7 @@ test("jogador não consegue curar todos", () => {
   api().addCharacter(structuredClone(player), true);
   assert.equal(api().healAllCharacters(), 0);
   assert.equal(api().characters[player.id].current.hp, 1);
+  assert.equal(api().characters[player.id].current.mp, 3);
+  assert.equal(api().characters[player.id].current.est, 4);
+  assert.equal(api().characters[player.id].current.san, 5);
 });

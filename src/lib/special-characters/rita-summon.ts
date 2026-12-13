@@ -22,6 +22,7 @@
  */
 import type { Stats } from "@/data/types";
 import { normalizeCharName } from "@/data/character-kits/types";
+import { RITA_PORTRAIT_DATA_URI } from "./rita-portrait-data";
 import type {
   PassiveCombatState,
   PassiveRuntimeEntry,
@@ -39,9 +40,38 @@ export const RITA_IDENTITY = {
   kind: "personagem-especial",
 } as const;
 
-/** Retrato próprio da Rita (mulher, tema temporal) — sem ele ela caía
- * no retrato genérico de humano homem. */
-export const RITA_PORTRAIT = "/portraits/rita.jpg";
+/**
+ * Retrato próprio da Rita (mulher, tema temporal) — sem ele ela caía
+ * no retrato genérico de humano homem.
+ *
+ * É uma SENTINELA curta gravada em `character.image`, não a imagem em
+ * si: o retrato vive como data URI em rita-portrait-data.ts (o JPEG
+ * binário não sobe pelo conector GitHub) e a ficha viaja na
+ * sincronização P2P — gravar a data URI nela incharia toda mensagem.
+ * Na hora de renderizar, `resolveCharacterImage` troca a sentinela
+ * pela imagem de verdade.
+ */
+export const RITA_PORTRAIT = "rita-portrait";
+
+/** Caminho antigo do retrato (versão local de 12/12/2026, nunca subiu
+ * ao GitHub). Ficha salva com ele resolve para a imagem nova. */
+const RITA_PORTRAIT_LEGACY_PATH = "/portraits/rita.jpg";
+
+/**
+ * Resolve `character.image` para exibição: a sentinela da Rita (e o
+ * caminho antigo dela) viram a data URI do retrato; qualquer outra
+ * imagem (retrato de raça, URL) passa intacta; vazio vira undefined.
+ */
+export function resolveCharacterImage(
+  image: string | null | undefined,
+): string | undefined {
+  const src = image?.trim();
+  if (!src) return undefined;
+  if (src === RITA_PORTRAIT || src === RITA_PORTRAIT_LEGACY_PATH) {
+    return RITA_PORTRAIT_DATA_URI;
+  }
+  return src;
+}
 
 /** Nível da Rita quando invocada (intermediário, por decisão do Jota). */
 export const RITA_LEVEL = 10;
@@ -113,6 +143,40 @@ export function findRitaId(
     (c) => c && normalizeCharName(c.name) === RITA_NAME,
   );
   return found?.id ?? null;
+}
+
+/**
+ * É a Rita especial (suporte temporário do Chamado Temporal)?
+ *
+ * Ela NÃO é personagem da party: não ocupa slot e não aparece em
+ * lista nenhuma de personagens/NPCs, nem é selecionável para o lado
+ * dos aliados ou dos inimigos na montagem do combate — a única
+ * entrada dela é o Chamado Temporal, por 3 turnos. As listas usam
+ * isto para escondê-la (inclusive uma Rita salva de antes da
+ * correção) e a loja usa para recusar a seleção dela.
+ *
+ * Player/NPC comum chamado "Rita" não é escondido: precisa também da
+ * identidade dela (Chronums/Atemporal ou o retrato sentinela), que o
+ * Chamado sempre grava ao invocá-la.
+ */
+export function isSpecialRita(
+  ch:
+    | {
+        name: string;
+        raceId?: string;
+        classId?: string;
+        image?: string | null;
+      }
+    | undefined
+    | null,
+): boolean {
+  if (!ch || normalizeCharName(ch.name) !== RITA_NAME) return false;
+  return (
+    ch.raceId === "chronums" ||
+    ch.classId === "atemporal" ||
+    ch.image === RITA_PORTRAIT ||
+    ch.image === RITA_PORTRAIT_LEGACY_PATH
+  );
 }
 
 /* =========================================================

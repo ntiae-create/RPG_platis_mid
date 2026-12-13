@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { usePlatis } from "@/lib/store";
+import { resolveCharacterImage } from "@/lib/special-characters/rita-summon";
 import type { TradeCurrencyOffer } from "@/lib/trade/types";
 
 type Mode = "trade" | "gift";
@@ -132,7 +133,7 @@ export function NegotiationsPanel() {
               }
             >
               {r.image ? (
-                <img src={r.image} alt="" className="size-8 rounded object-cover" />
+                <img src={resolveCharacterImage(r.image)} alt="" className="size-8 rounded object-cover" />
               ) : (
                 <span className="flex size-8 items-center justify-center rounded bg-raised text-xs">?</span>
               )}

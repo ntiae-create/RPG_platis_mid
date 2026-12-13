@@ -13,6 +13,7 @@ import { PassiveIndicators } from "./passive-indicators";
 import { listPassiveVisuals, combatIsHidden, combatIsRevealed, classCacadorRastroReveals, classBatedorDetects, COMPANION_RANKS, ARMADILHA_TIPOS, classArmadilheiroTraps, classArmadilheiroPendings, classNecromanteAlmas, classNecromanteServos, classNecromanteCorpses, INVOCADOR_CREATURES, INVOCADOR_SUMMON_MP_COST, INVOCADOR_MAX_STACKS, INVOCADOR_ALEISTER_LEVEL, INVOCADOR_ALEISTER_ID, classInvocadorCreature, classInvocadorStacks, classInvocadorLast, classInvocadorSummons, ARTIFICE_PROJECTS, ARTIFICE_PROJECT_MP_COST, ARTIFICE_ENGENHOCA_TIER, classArtificeCompleted, classArtificeProjects, classArtificeCanCreate, DUELISTA_CLONE_EST_COST, classDuelistaDomain, classDuelistaCanInteract, classDuelistaStacks, classDuelistaCapacity, classDuelistaClone, classDuelistaCanCreateClone, XAMA_SPIRITS, classXamaSpirit } from "@/lib/passives";
 import type { CompanionRank } from "@/lib/passives";
 import { finalStats } from "@/lib/stats";
+import { isSpecialRita, resolveCharacterImage } from "@/lib/special-characters/rita-summon";
 import {
   RITA_SUMMON_MAX_PER_DAY,
   ritaSummonButtonState,
@@ -403,6 +404,9 @@ export function CombatPanel() {
   const useSombraneco = usePlatis((s) => s.useSombraneco);
   const assimilateTarget = usePlatis((s) => s.assimilateTarget);
   const npcs = usePlatis((s) => s.npcs);
+  // Rita não é selecionável para aliados/inimigos: só entra pelo
+  // Chamado Temporal, como suporte temporário por 3 turnos.
+  const visibleNpcs = Object.values(npcs).filter((npc) => !isSpecialRita(npc));
   const addNpcToCombat = usePlatis((s) => s.addNpcToCombat);
   const addNpcAsEnemy = usePlatis((s) => s.addNpcAsEnemy);
   const combatPassiveState = usePlatis((s) => s.combatPassiveState);
@@ -703,7 +707,7 @@ const nextTurn = usePlatis((s) => s.nextTurn);
               : combatNpcIds.includes(id)
                 ? "N"
                 : "P",
-        image: fighter.image ?? null,
+        image: resolveCharacterImage(fighter.image) ?? null,
         isEnemy,
         selected: movingParticipantId === id,
         outOfRange: defenderId === id && outOfRange,
@@ -1629,11 +1633,11 @@ const nextTurn = usePlatis((s) => s.nextTurn);
 
           <div className="mt-3 rounded-md border border-line bg-raised/40 p-3">
             <p className="mb-2 text-xs font-medium text-muted">NPCs — entrar na batalha</p>
-            {Object.keys(npcs).length === 0 ? (
+            {visibleNpcs.length === 0 ? (
               <p className="text-xs text-muted">Nenhum NPC criado. Publique um personagem como NPC ou crie no painel do mestre.</p>
             ) : (
               <ul className="flex flex-col gap-2">
-                {Object.values(npcs).map((npc) => (
+                {visibleNpcs.map((npc) => (
                   <li key={npc.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
                     <span className="text-ink">{npc.name} <span className="text-xs text-muted">Nv.{npc.level}</span></span>
                     <span className="flex gap-1">
