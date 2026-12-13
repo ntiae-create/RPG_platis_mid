@@ -24,6 +24,23 @@ android {
     }
 }
 
+// O ícone do launcher vive em android/icon/*.png.b64 (texto) e é
+// decodificado por cima dos mipmaps genéricos antes de cada build.
+tasks.register('applyPlatisLauncherIcon') {
+    doLast {
+        def iconDir = file("$rootDir/icon")
+        iconDir.listFiles()?.findAll { it.name.endsWith('.png.b64') }?.each { f ->
+            def name = f.name - '.png.b64'
+            def density = name.substring(0, name.indexOf('-'))
+            def fileName = name.substring(name.indexOf('-') + 1)
+            def out = file("src/main/res/mipmap-${density}/${fileName}.png")
+            out.parentFile.mkdirs()
+            out.bytes = java.util.Base64.mimeDecoder.decode(f.text)
+        }
+    }
+}
+tasks.named('preBuild') { dependsOn 'applyPlatisLauncherIcon' }
+
 repositories {
     flatDir{
         dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
