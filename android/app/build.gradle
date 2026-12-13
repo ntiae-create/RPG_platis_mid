@@ -3,6 +3,7 @@ apply plugin: 'com.android.application'
 // Assinatura fixa do APK: a chave vive como segredo no GitHub Actions e
 // chega por variáveis de ambiente (ver workflow). Sem as variáveis, nada
 // muda — o build segue assinado com a chave de debug padrão da máquina.
+// Assinatura fixa: segredos cadastrados no GitHub (13/12/2026)
 def platisKeystorePath = System.getenv('PLATIS_KEYSTORE_PATH')
 
 android {
