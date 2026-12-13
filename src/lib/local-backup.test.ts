@@ -63,3 +63,81 @@ test("texto inválido é rejeitado sem tocar no estado", () => {
     assert.equal(storage.getItem(GAME_SAVE_KEY), before);
   }
 });
+
+import {
+  backupToParts,
+  readBackupParts,
+  restoreFromBackupParts,
+} from "./local-backup.ts";
+
+test("partes comprimidas: save grande exporta, limpa e restaura fora de ordem", async () => {
+  const storage = fakeLocalStorage();
+  (globalThis as Record<string, unknown>).localStorage = storage;
+  const characters = Array.from({ length: 30 }, (_, i) => ({
+    id: `c${i}`,
+    name: `Personagem ${i}`,
+    skills: Array.from({ length: 4 }, (_, j) => ({
+      name: `Habilidade ${j}`,
+      description: "Descricao detalhada com efeito, dano e alcance. ".repeat(6),
+    })),
+    inventory: Array.from({ length: 25 }, (_, j) => ({
+      name: `Item ${j}`,
+      description: "Descricao do item com raridade e efeito.",
+    })),
+  }));
+  const save = {
+    state: {
+      characters,
+      accountUnlockedRaces: ["elfo", "aqua", "dragonoide"],
+      chat: Array.from({ length: 80 }, (_, i) => ({
+        from: "Ayles",
+        text: `Mensagem da mesa numero ${i} sobre a batalha.`,
+      })),
+    },
+    version: 1,
+  };
+  storage.setItem(GAME_SAVE_KEY, JSON.stringify(save));
+
+  const { parts } = await backupToParts(buildBackupObject(), 800);
+  assert.ok(parts.length > 2, `esperava varias partes, veio ${parts.length}`);
+  const joined = parts.join("\n");
+  assert.ok(
+    joined.length < JSON.stringify(save).length / 3,
+    "comprimido deveria ser bem menor que o JSON puro",
+  );
+
+  // fora de ordem + quebras de linha extras da colagem
+  const shuffled = [...parts].reverse().join("\n\n");
+  const status = readBackupParts(shuffled);
+  assert.equal(status.state, "complete");
+
+  storage.clear();
+  assert.deepEqual(await restoreFromBackupParts(shuffled), { ok: true });
+  assert.deepEqual(JSON.parse(storage.getItem(GAME_SAVE_KEY)!), save);
+});
+
+test("partes faltando ou cortadas sao recusadas sem tocar no estado", async () => {
+  const storage = fakeLocalStorage();
+  (globalThis as Record<string, unknown>).localStorage = storage;
+  const before = JSON.stringify({ state: { characters: [] }, version: 1 });
+  storage.setItem(GAME_SAVE_KEY, before);
+  const save = {
+    state: { characters: Array.from({ length: 40 }, (_, i) => ({ id: `c${i}`, name: `Nome ${i} ${"abcdefghij".split("").map((c) => c + i).join("")}` })) },
+    version: 1,
+  };
+  storage.setItem(GAME_SAVE_KEY, JSON.stringify(save));
+  const { parts } = await backupToParts(buildBackupObject(), 1000);
+  storage.setItem(GAME_SAVE_KEY, before);
+
+  const missing = readBackupParts(parts.slice(1).join("\n"));
+  assert.equal(missing.state, "partial");
+  if (missing.state === "partial") assert.deepEqual(missing.missing, [1]);
+  assert.equal((await restoreFromBackupParts(parts.slice(1).join("\n"))).ok, false);
+  assert.equal(storage.getItem(GAME_SAVE_KEY), before);
+
+  const cut = [...parts];
+  cut[0] = cut[0].slice(0, -50);
+  assert.equal(readBackupParts(cut.join("\n")).state, "error");
+  assert.equal((await restoreFromBackupParts(cut.join("\n"))).ok, false);
+  assert.equal(storage.getItem(GAME_SAVE_KEY), before);
+});

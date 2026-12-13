@@ -4,13 +4,17 @@ import {
   backupTextSizeKb,
   backupToCompactJsonString,
   backupToJsonString,
+  backupToParts,
   buildBackupObject,
   defaultBackupFilename,
   parseBackupText,
+  readBackupParts,
   restoreFromBackupObject,
+  restoreFromBackupParts,
   restoreFromBackupText,
   shareBackupFile,
   validateBackupPayload,
+  type BackupParts,
 } from "@/lib/local-backup";
 
 type Props = {
@@ -31,6 +35,9 @@ export function BackupControls({ variant = "panel", className }: Props) {
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [exportText, setExportText] = useState<string | null>(null);
+  const [exportParts, setExportParts] = useState<BackupParts | null>(null);
+  const [copiedParts, setCopiedParts] = useState<Set<number>>(new Set());
+  const [importedPartsText, setImportedPartsText] = useState("");
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState("");
 
@@ -67,6 +74,37 @@ export function BackupControls({ variant = "panel", className }: Props) {
   function onExportText() {
     setMessage(null);
     setExportText(backupToCompactJsonString(buildBackupObject()));
+  }
+
+  async function onExportParts() {
+    setMessage(null);
+    setBusy(true);
+    try {
+      setExportParts(await backupToParts(buildBackupObject()));
+      setCopiedParts(new Set());
+    } catch (e) {
+      setMessage(
+        e instanceof Error ? `Erro ao exportar: ${e.message}` : "Erro ao exportar.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onCopyPart(index: number) {
+    if (!exportParts) return;
+    try {
+      await navigator.clipboard.writeText(exportParts.parts[index]);
+    } catch {
+      setMessage(
+        "Não consegui copiar automaticamente. Segure o dedo no texto da parte e toque em Copiar.",
+      );
+      return;
+    }
+    setCopiedParts((prev) => new Set(prev).add(index));
+    setMessage(
+      `Parte ${index + 1} de ${exportParts.parts.length} copiada. Cole no WhatsApp pra você mesmo (ou e-mail/bloco de notas) e volte para a próxima.`,
+    );
   }
 
   async function onCopyExportText() {
@@ -148,8 +186,38 @@ export function BackupControls({ variant = "panel", className }: Props) {
     }
   }
 
-  function onRestorePastedText() {
+  async function onRestorePastedText() {
     setMessage(null);
+    const combined = [importedPartsText, importText]
+      .filter((t) => t.trim())
+      .join("\n");
+    const partsStatus = readBackupParts(combined);
+    if (partsStatus.state !== "none") {
+      if (partsStatus.state === "partial") {
+        setImportedPartsText(combined);
+        setImportText("");
+        setMessage(
+          `Partes recebidas: ${partsStatus.received.join(", ")}. Faltam: ${partsStatus.missing.join(", ")} (de ${partsStatus.total}). Cole a próxima parte.`,
+        );
+        return;
+      }
+      if (partsStatus.state === "error") {
+        setMessage(partsStatus.error);
+        return;
+      }
+      if (!window.confirm(CONFIRM_TEXT)) {
+        setMessage("Importação cancelada.");
+        return;
+      }
+      const result = await restoreFromBackupParts(combined);
+      if (!result.ok) {
+        setMessage(result.error);
+        return;
+      }
+      setMessage("Backup restaurado. Recarregando…");
+      window.location.reload();
+      return;
+    }
     const check = parseBackupText(importText);
     if (!check.ok) {
       setMessage(check.error);
@@ -193,6 +261,15 @@ export function BackupControls({ variant = "panel", className }: Props) {
           size={btnSize}
           variant="secondary"
           disabled={busy}
+          onClick={() => void onExportParts()}
+        >
+          Exportar em partes
+        </Button>
+        <Button
+          type="button"
+          size={btnSize}
+          variant="secondary"
+          disabled={busy}
           onClick={() => void onExport()}
         >
           Exportar backup
@@ -229,6 +306,42 @@ export function BackupControls({ variant = "panel", className }: Props) {
         </Button>
       </div>
 
+      {exportParts !== null && (
+        <div className="mt-3">
+          <p className="text-xs text-muted">
+            Backup comprimido em {exportParts.parts.length}{" "}
+            {exportParts.parts.length === 1 ? "parte" : "partes"} (
+            {exportParts.totalKb} no total). Copie uma parte por vez e cole
+            fora do app (WhatsApp pra você mesmo, e-mail ou bloco de notas).
+            Copiadas: {copiedParts.size}/{exportParts.parts.length}.
+          </p>
+          <div className="mt-2 flex flex-col gap-2">
+            {exportParts.parts.map((part, index) => (
+              <div key={index}>
+                <Button
+                  type="button"
+                  size={btnSize}
+                  variant="secondary"
+                  className="w-full sm:w-auto"
+                  onClick={() => void onCopyPart(index)}
+                >
+                  {copiedParts.has(index) ? "✓ " : ""}Copiar parte {index + 1}/
+                  {exportParts.parts.length}
+                </Button>
+                <textarea
+                  readOnly
+                  rows={3}
+                  value={part}
+                  onFocus={(e) => e.currentTarget.select()}
+                  className={textAreaClass}
+                  aria-label={`Parte ${index + 1} do backup`}
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {exportText !== null && (
         <div className="mt-3">
           <p className="text-xs text-muted">
@@ -259,7 +372,8 @@ export function BackupControls({ variant = "panel", className }: Props) {
       {importOpen && (
         <div className="mt-3">
           <p className="text-xs text-muted">
-            Cole aqui o texto do backup que você copiou.
+            Cole aqui uma parte do backup (ou o texto inteiro antigo) e toque
+            em Restaurar. Se faltar parte, ele avisa qual.
           </p>
           <textarea
             rows={6}
@@ -275,7 +389,7 @@ export function BackupControls({ variant = "panel", className }: Props) {
             variant="secondary"
             className="mt-2 w-full sm:w-auto"
             disabled={busy || !importText.trim()}
-            onClick={onRestorePastedText}
+            onClick={() => void onRestorePastedText()}
           >
             Restaurar texto colado
           </Button>

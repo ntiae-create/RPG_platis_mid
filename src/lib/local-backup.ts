@@ -169,6 +169,174 @@ export function restoreFromBackupText(text: string): RestoreResult {
   return restoreFromBackupObject(parsed.data);
 }
 
+/**
+ * Backup em partes copiáveis: JSON comprimido (gzip) em base64, dividido em
+ * pedaços numerados com código de conferência. É o caminho que funciona no
+ * WebView do APK: baixar arquivo não salva nada e o texto inteiro é grande
+ * demais para copiar de uma vez no celular.
+ */
+
+export const BACKUP_PART_CHUNK = 6000;
+const PART_HEADER = /PLATIS-BACKUP\s+([0-9a-f]{8})\s+(\d+)\/(\d+)\s+([gz])/g;
+
+function fnv1a(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, "0");
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + step));
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(base64: string): Uint8Array {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+async function gzipText(text: string): Promise<Uint8Array | null> {
+  if (typeof CompressionStream === "undefined") return null;
+  try {
+    const stream = new Blob([text])
+      .stream()
+      .pipeThrough(new CompressionStream("gzip"));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  } catch {
+    return null;
+  }
+}
+
+async function gunzipText(bytes: Uint8Array): Promise<string> {
+  const stream = new Blob([bytes as BlobPart])
+    .stream()
+    .pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).text();
+}
+
+export type BackupParts = {
+  /** Código de conferência do backup inteiro. */
+  id: string;
+  /** Textos prontos para copiar, um por parte, já com cabeçalho. */
+  parts: string[];
+  /** Tamanho total aproximado, para conferir. */
+  totalKb: string;
+};
+
+/** Divide o backup em partes numeradas copiáveis (comprimido quando dá). */
+export async function backupToParts(
+  backup: PlatisBackupFile,
+  chunkSize: number = BACKUP_PART_CHUNK,
+): Promise<BackupParts> {
+  const json = backupToCompactJsonString(backup);
+  const gz = await gzipText(json);
+  const payload = gz
+    ? bytesToBase64(gz)
+    : bytesToBase64(new TextEncoder().encode(json));
+  const kind = gz ? "g" : "z";
+  const id = fnv1a(payload);
+  const total = Math.max(1, Math.ceil(payload.length / chunkSize));
+  const parts: string[] = [];
+  for (let i = 0; i < total; i++) {
+    const chunk = payload.slice(i * chunkSize, (i + 1) * chunkSize);
+    parts.push(`PLATIS-BACKUP ${id} ${i + 1}/${total} ${kind}\n${chunk}`);
+  }
+  return { id, parts, totalKb: backupTextSizeKb(payload) };
+}
+
+export type BackupPartsStatus =
+  | { state: "none" }
+  | {
+      state: "partial";
+      id: string;
+      total: number;
+      received: number[];
+      missing: number[];
+    }
+  | { state: "complete"; id: string; total: number; payload: string; kind: string }
+  | { state: "error"; error: string };
+
+/** Lê partes coladas (uma ou várias de uma vez, em qualquer ordem). */
+export function readBackupParts(text: string): BackupPartsStatus {
+  const found = new Map<number, string>();
+  let id: string | null = null;
+  let total = 0;
+  let kind = "g";
+  const headers = [...text.matchAll(PART_HEADER)];
+  headers.forEach((match, position) => {
+    const [, partId, indexRaw, totalRaw, partKind] = match;
+    const start = (match.index ?? 0) + match[0].length;
+    const end =
+      position + 1 < headers.length
+        ? (headers[position + 1].index ?? text.length)
+        : text.length;
+    // Só caracteres de base64: quebras de linha/espaços da colagem somem.
+    const chunk = text.slice(start, end).replace(/[^A-Za-z0-9+/=]/g, "");
+    if (id === null) {
+      id = partId;
+      total = Number(totalRaw);
+      kind = partKind;
+    }
+    if (partId !== id || Number(totalRaw) !== total) return;
+    found.set(Number(indexRaw), chunk);
+  });
+  if (id === null || total === 0) return { state: "none" };
+  const received = [...found.keys()].sort((a, b) => a - b);
+  const missing: number[] = [];
+  for (let i = 1; i <= total; i++) if (!found.has(i)) missing.push(i);
+  if (missing.length > 0) {
+    return { state: "partial", id, total, received, missing };
+  }
+  const payload = received.map((i) => found.get(i)!).join("");
+  if (fnv1a(payload) !== id) {
+    return {
+      state: "error",
+      error:
+        "As partes não conferem (alguma foi colada cortada ou trocada). Cole de novo a parte com problema.",
+    };
+  }
+  return { state: "complete", id, total, payload, kind };
+}
+
+/** Restaura a partir das partes coladas. Incompleto/inválido não toca no estado. */
+export async function restoreFromBackupParts(
+  text: string,
+): Promise<RestoreResult> {
+  const status = readBackupParts(text);
+  if (status.state === "none") {
+    return { ok: false, error: "Nenhuma parte de backup encontrada no texto colado." };
+  }
+  if (status.state === "partial") {
+    return {
+      ok: false,
+      error: `Faltam as partes ${status.missing.join(", ")} de ${status.total}.`,
+    };
+  }
+  if (status.state === "error") return { ok: false, error: status.error };
+  try {
+    const bytes = base64ToBytes(status.payload);
+    const json =
+      status.kind === "g"
+        ? await gunzipText(bytes)
+        : new TextDecoder().decode(bytes);
+    return restoreFromBackupText(json);
+  } catch {
+    return {
+      ok: false,
+      error: "Não consegui ler o backup das partes. Confira se colou tudo inteiro.",
+    };
+  }
+}
+
 export function downloadBackupFile(json: string, filename: string): void {
   const blob = new Blob([json], { type: "application/json;charset=utf-8" });
   const url = URL.createObjectURL(blob);
