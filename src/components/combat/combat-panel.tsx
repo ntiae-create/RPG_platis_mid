@@ -180,11 +180,11 @@ function ArenaGrid({
               backgroundSize: "6.25% 8.333333%",
             }}
           />
-          {/* Áreas nomeadas do mapa — só visual (ARENA_MAP_AREAS em
-              combat-arena.ts): tom sutil + rótulo no centro de cada
-              área. Ficam dentro do piso, então inclinam junto na
-              vista 2.5D. pointer-events-none para o clique cair na
-              casa de baixo. */}
+          {/* Áreas do mapa — só visual (ARENA_MAP_AREAS em
+              combat-arena.ts): tom sutil sobre o piso, sem nome do
+              cenário dentro da arena (pedido do Jota). Ficam dentro
+              do piso, então inclinam junto na vista 2.5D.
+              pointer-events-none para o clique cair na casa de baixo. */}
           {ARENA_MAP_AREAS.map((area) => (
             <div
               key={area.id}
@@ -198,22 +198,6 @@ function ArenaGrid({
                 background: area.tint,
               }}
             />
-          ))}
-          {ARENA_MAP_AREAS.map((area) => (
-            <div
-              key={`${area.id}-label`}
-              aria-hidden="true"
-              className="pointer-events-none absolute z-[3] -translate-x-1/2 -translate-y-1/2 whitespace-nowrap text-center text-[10px] font-bold sm:text-xs"
-              style={{
-                left: `${((area.x + area.w / 2) / 16) * 100}%`,
-                top: `${((area.y + area.h / 2) / 12) * 100}%`,
-                color: area.labelColor,
-                textShadow:
-                  "0 1px 4px rgba(0,0,0,0.9), 0 0 8px rgba(0,0,0,0.6)",
-              }}
-            >
-              {area.emoji} {area.name}
-            </div>
           ))}
           {cells.map(({ x, y }) => {
             const kind = highlights.get(`${x},${y}`);
@@ -423,7 +407,7 @@ export function CombatPanel() {
   const addNpcAsEnemy = usePlatis((s) => s.addNpcAsEnemy);
   const combatPassiveState = usePlatis((s) => s.combatPassiveState);
   const endCombat = usePlatis((s) => s.endCombat);
-  // Chamado Temporal — Rita (personagem especial): só o mestre invoca.
+  // Chamado Temporal — Rita (personagem especial): botão liberado direto (mestre e players).
   const summonRita = usePlatis((s) => s.summonRita);
   const ritaSummonDay = usePlatis((s) => s.ritaSummonDay);
   const ritaBattle = usePlatis((s) => s.ritaBattle);
@@ -433,7 +417,7 @@ export function CombatPanel() {
   // Ranks de fera/marionete (12/12/2026): só o mestre da mesa concede
   // a fera/marionete e escolhe o rank ao vincular/criar (HP base = %
   // do HP máximo do dono). Sem escolha, padrão D. Os controles só
-  // aparecem para role === "mestre" (igual ao Chamado Temporal).
+  // aparecem para role === "mestre".
   const [domadorRank, setDomadorRank] = useState<CompanionRank>("D");
   const [marioneteRank, setMarioneteRank] = useState<CompanionRank>("D");
   useEffect(() => {
@@ -758,8 +742,8 @@ const nextTurn = usePlatis((s) => s.nextTurn);
     movingParticipantId !== null && canMoveHere(movingParticipantId);
 
   return (
-    <div className="grid gap-4 pb-28 lg:grid-cols-[minmax(0,1fr)_320px]">
-      <div className="flex flex-col gap-4">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 pb-28 lg:grid-cols-[minmax(0,1fr)_320px]">
+      <div className="flex min-w-0 flex-col gap-4">
         {trap?.armed && (
           <div className="panel p-4">
             <h3 className="font-display text-xl">Armadilha</h3>
@@ -1033,7 +1017,7 @@ const nextTurn = usePlatis((s) => s.nextTurn);
             </p>
           </details>
           <div className="mt-3 flex flex-wrap gap-2">
-            {role === "mestre" ? (
+            {role === "mestre" && (
               <>
                 <Button disabled={combatActive} onClick={startCombat}>
                   {combatActive ? "Combate em andamento" : "Iniciar combate"}
@@ -1043,11 +1027,14 @@ const nextTurn = usePlatis((s) => s.nextTurn);
                     Encerrar combate
                   </Button>
                 )}
-                {/* Chamado Temporal — Rita (personagem especial,
-                    Chronums/Atemporal/Luz): 1x por batalha, máx. 3
-                    participações por dia, fica 3 turnos e some. Só o
-                    mestre vê; o painel é o de combate normal. */}
-                <div className="flex flex-col gap-1">
+              </>
+            )}
+            {/* Chamado Temporal — Rita (personagem especial,
+                Chronums/Atemporal/Luz): 1x por batalha, máx. 3
+                participações por dia, fica 3 turnos e some. Botão
+                liberado direto para mestre e players (Jota,
+                12/12/2026); limites continuam valendo. */}
+            <div className="flex flex-col gap-1">
                   <Button
                     variant="outline"
                     disabled={ritaButton.disabled}
@@ -1069,14 +1056,13 @@ const nextTurn = usePlatis((s) => s.nextTurn);
                       ? `Rita em combate — turno ${ritaButton.activeTurn} de 3 · ${ritaButton.remainingToday} de ${RITA_SUMMON_MAX_PER_DAY} hoje`
                       : `${ritaButton.remainingToday} de ${RITA_SUMMON_MAX_PER_DAY} participações hoje`}
                   </p>
-                  {ritaSummonError && (
-                    <p className="text-[11px] font-semibold text-red-400">
-                      {ritaSummonError}
-                    </p>
-                  )}
-                </div>
-              </>
-            ) : (
+              {ritaSummonError && (
+                <p className="text-[11px] font-semibold text-red-400">
+                  {ritaSummonError}
+                </p>
+              )}
+            </div>
+            {role !== "mestre" && (
               <p className="text-xs text-muted">
                 {combatActive
                   ? "Combate em andamento — apenas o Mestre controla o início e o fim."
@@ -1517,7 +1503,7 @@ const nextTurn = usePlatis((s) => s.nextTurn);
               const marioneteCheia = marioneteAtiva && puppetHp >= puppetMaxHp;
               const marioneteDanificada = marioneteAtiva && !marioneteCheia;
               return (
-                <span className="inline-flex items-center gap-1">
+                <span className="inline-flex max-w-full flex-wrap items-center gap-1">
                   <select
                     aria-label="Rank da marionete"
                     className="h-8 rounded-md border border-line bg-raised px-1 text-xs"
@@ -1702,7 +1688,7 @@ const nextTurn = usePlatis((s) => s.nextTurn);
         </div>
       </div>
 
-      <div className="space-y-3">
+      <div className="min-w-0 space-y-3">
         {worldBossId && <WorldBossCard bossId={worldBossId} level={12} compact={false} />}
         {combatMode !== "world-boss" && (
           <>

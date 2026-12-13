@@ -87,6 +87,7 @@ import {
   startParticipation,
   type RitaBattleState,
   type RitaDayState,
+  RITA_PORTRAIT,
 } from "@/lib/special-characters/rita-summon";
 import { canUnlockTreeNode, getCharacterTree } from "@/data/character-trees";
 import { rollDie } from "@/lib/utils";
@@ -803,6 +804,8 @@ type AppState = {
   unequipItemFor: (characterId: string, slot: "arma" | "armadura" | "botas" | "reliquia" | "colar") => void;
   useItemFor: (characterId: string, itemId: string) => void;
   restoreVitals: (characterId: string) => void;
+  /** Mestre: HP cheio de todos os personagens da mesa (só HP). Retorna quantos foram curados. */
+  healAllCharacters: () => number;
   unequipItem: (slot: "arma" | "armadura" | "botas" | "reliquia" | "colar") => void;
   discardItem: (itemId: string) => void;
   useItem: (itemId: string) => void;
@@ -5519,7 +5522,8 @@ export const usePlatis = create<AppState>()(
 
       summonRita: () => {
         const s = get();
-        if (s.role !== "mestre") return false;
+        // Botão liberado direto (Jota, 12/12/2026): mestre e players
+        // invocam; os limites (1x/batalha, 3/dia, 3 turnos) continuam.
         if (!s.combatActive || s.combatMode !== "normal") return false;
         // 1x por batalha.
         if (s.ritaBattle?.summonedThisBattle) {
@@ -5547,7 +5551,17 @@ export const usePlatis = create<AppState>()(
         // usa os da invocação (Chronums/Atemporal não estão no catálogo,
         // então finalStats daria 0 sem o `allocated` abaixo).
         const ensureRitaStats = (ch: Character): Character => {
-          let next = ch;
+          // Identidade dela sempre: mulher, Chronums/Atemporal/Luz e
+          // retrato próprio — NPC Rita antigo/genérico não fica com
+          // imagem de humano homem.
+          let next: Character = {
+            ...ch,
+            gender: "feminino",
+            image: RITA_PORTRAIT,
+            raceId: "chronums",
+            classId: "atemporal",
+            affinityId: "luz",
+          };
           if (finalStats(next).hp <= 0) {
             next = { ...next, level: RITA_LEVEL, allocated: { ...RITA_ALLOCATED_STATS } };
           }
@@ -5574,6 +5588,7 @@ export const usePlatis = create<AppState>()(
           const stats = finalStats({ ...base, allocated: RITA_ALLOCATED_STATS, brasaoXp: 0 });
           rita = {
             ...base,
+            image: RITA_PORTRAIT,
             level: RITA_LEVEL,
             allocated: { ...RITA_ALLOCATED_STATS },
             current: { hp: stats.hp, mp: stats.mp, est: stats.est, san: stats.san },
@@ -9680,6 +9695,45 @@ export const usePlatis = create<AppState>()(
             text: ch.name + " recuperou HP/MP/EST/SAN completos.",
           }, ...get().combatLog].slice(0, 80),
         });
+      },
+
+      healAllCharacters: () => {
+        const s = get();
+        if (s.role !== "mestre") return 0;
+        // Personagens da mesa: personagem do mestre + slots dos
+        // players. NPCs/inimigos não entram — "curar todos" é a
+        // party, não o outro lado da luta.
+        const targetIds = Array.from(
+          new Set(
+            [s.masterId, s.selfId, ...s.slots].filter(
+              (id): id is string => Boolean(id && s.characters[id]),
+            ),
+          ),
+        );
+        let healed = 0;
+        for (const characterId of targetIds) {
+          const ch = get().characters[characterId];
+          if (!ch) continue;
+          const maxHp = finalStats(ch).hp;
+          if (ch.current.hp < maxHp) healed += 1;
+          // Só HP: MP/EST/SAN ficam como estão.
+          get().patchCharacter(characterId, {
+            current: { ...ch.current, hp: maxHp },
+          });
+          // Caído curado no meio da luta volta a participar.
+          rejoinCombatAfterHeal(get, set, characterId);
+        }
+        if (targetIds.length > 0) {
+          set({
+            combatLog: [{
+              id: uid("lg"),
+              at: Date.now(),
+              kind: "heal" as const,
+              text: "O Mestre curou todos os personagens (HP cheio).",
+            }, ...get().combatLog].slice(0, 80),
+          });
+        }
+        return healed;
       },
 
       grantCurrency: (characterId, amount) => {

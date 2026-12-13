@@ -15,6 +15,7 @@ import { createCharacter, finalStats } from "./stats.ts";
 import {
   RITA_ENTRY_CRONICA,
   RITA_ENTRY_PARADOXO,
+  RITA_PORTRAIT,
   findRitaId,
 } from "./special-characters/rita-summon.ts";
 import { applyDamage } from "./combat.ts";
@@ -262,12 +263,43 @@ test("Paradoxo Temporal salva aliado com 25% do HP (loja e applyDamage)", () => 
   assert.equal(api().characters[rid].current.hp, 1);
 });
 
-test("summon negado sem ser mestre e fora de combate", () => {
+test("botão liberado: jogador invoca a Rita, limites continuam", () => {
   fresh();
+  // Fora de combate continua negado, para qualquer papel.
   assert.equal(api().summonRita(), false);
   startBattle();
   api().setRole("jogador");
-  assert.equal(api().summonRita(), false);
-  api().setRole("mestre");
   assert.equal(api().summonRita(), true);
+  const rid = ritaId();
+  assert.ok(rid);
+  const rita = api().characters[rid];
+  assert.equal(rita.gender, "feminino");
+  assert.equal(rita.image, RITA_PORTRAIT);
+  assert.equal(rita.raceId, "chronums");
+  assert.equal(rita.classId, "atemporal");
+  // 1x por batalha continua valendo para o jogador.
+  assert.equal(api().summonRita(), false);
+  assert.equal(api().ritaSummonDay.participations, 1);
+});
+
+test("NPC Rita antigo/genérico ganha retrato e identidade dela ao ser invocado", () => {
+  fresh();
+  startBattle();
+  const generic = createCharacter({
+    name: "Rita",
+    gender: "masculino",
+    raceId: "humano",
+    classId: "mago",
+    affinityId: "luz",
+  });
+  usePlatis.setState((s) => ({
+    npcs: { ...s.npcs, [generic.id]: { ...generic, image: "/portraits/humano_masculino.jpg" } },
+  }));
+  assert.equal(api().summonRita(), true);
+  const rita = api().characters[generic.id];
+  assert.equal(rita.gender, "feminino");
+  assert.equal(rita.image, RITA_PORTRAIT);
+  assert.equal(rita.raceId, "chronums");
+  assert.equal(rita.classId, "atemporal");
+  assert.ok(rita.current.hp > 0);
 });

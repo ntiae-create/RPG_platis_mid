@@ -83,7 +83,7 @@ export function MesaShell({
       </header>
 
       <div className="mx-auto grid max-w-[1400px] gap-4 px-4 py-4 pb-24 lg:grid-cols-[minmax(0,1fr)_320px] lg:pb-6">
-        <main>{children}</main>
+        <main className="min-w-0">{children}</main>
         {sidebar && <aside className="hidden lg:block">{sidebar}</aside>}
       </div>
 

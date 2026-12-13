@@ -6,6 +6,7 @@ import {
   Dices,
   FileText,
   Globe2,
+  HeartPulse,
   Map,
   MessageCircle,
   Package,
@@ -154,6 +155,8 @@ export function MasterPanel({
   const removeShopListing = usePlatis((s) => s.removeShopListing);
   const grantCurrency = usePlatis((s) => s.grantCurrency);
   const restoreVitals = usePlatis((s) => s.restoreVitals);
+  const healAllCharacters = usePlatis((s) => s.healAllCharacters);
+  const [healAllMessage, setHealAllMessage] = useState("");
   const equipItemFor = usePlatis((s) => s.equipItemFor);
   const useItemFor = usePlatis((s) => s.useItemFor);
   const combatEnemies = usePlatis((s) => s.combatEnemies);
@@ -1877,6 +1880,28 @@ const updateCombatEnemySkill = usePlatis((s) => s.updateCombatEnemySkill);
         <p className="mt-1 text-sm text-muted">
           Controle eventos, jogadores, mundo, combate e sistemas da campanha.
         </p>
+      </div>
+
+      <div className="panel flex flex-wrap items-center gap-3 p-4">
+        <HeartPulse className="size-6 shrink-0 text-emerald-300" />
+        <div className="min-w-0 flex-1">
+          <p className="font-medium">Curar todos os personagens</p>
+          <p className="text-xs text-muted">HP cheio da party inteira (só HP; MP/EST/SAN não mudam).</p>
+          {healAllMessage && <p className="mt-1 text-xs font-medium text-emerald-300">{healAllMessage}</p>}
+        </div>
+        <Button
+          onClick={() => {
+            if (!window.confirm("Curar todos os personagens da mesa com HP cheio?")) return;
+            const healed = healAllCharacters();
+            setHealAllMessage(
+              healed > 0
+                ? `${healed} personagem(ns) curado(s).`
+                : "Todo mundo já estava com HP cheio.",
+            );
+          }}
+        >
+          Curar todos
+        </Button>
       </div>
 
       <div className="grid gap-1.5 sm:gap-3 sm:grid-cols-2 lg:grid-cols-3">

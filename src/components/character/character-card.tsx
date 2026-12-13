@@ -107,7 +107,11 @@ export function CharacterCard({
           </h2>
 
           <p className="mt-1 text-xs text-muted">
-            {race?.name} · {cls?.name} · {TIER_LABEL[race?.tier ?? "basic"]}
+            {/* Raça/classe fora do catálogo (Rita: Chronums/Atemporal)
+                mostram o nome próprio, não branco. */}
+            {race?.name ?? character.raceId.replace(/^./, (c) => c.toUpperCase())} ·{" "}
+            {cls?.name ?? character.classId.replace(/^./, (c) => c.toUpperCase())} ·{" "}
+            {race ? TIER_LABEL[race.tier] : "Especial"}
           </p>
         </div>
 

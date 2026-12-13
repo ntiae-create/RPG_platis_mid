@@ -17,6 +17,11 @@ import { usePlatis } from "@/lib/store";
 import { isAuthorizedCombatMove } from "@/lib/combat-arena";
 import type { Character } from "@/data/types";
 import { P2PRoom } from "@/lib/multiplayer";
+import {
+  characterSyncFingerprint,
+  mergeSnapshotCharacters,
+  nextOwnCharacterToPublish,
+} from "@/lib/multiplayer/character-sync";
 import type { SkillP2PMessage, CombatMoveP2PMessage } from "@/lib/multiplayer/skill-events";
 import type { TradeP2PMessage } from "@/lib/trade/types";
 import { Button } from "@/components/ui/button";
@@ -224,14 +229,13 @@ function Mesa() {
               pendingCounter: snapshot.pendingCounter,
               combatXpAward: snapshot.combatXpAward,
               ...(Array.isArray(snapshot.slots) ? { slots: snapshot.slots } : {}),
-              characters: {
-                ...current.characters,
-                ...snapshot.characters,
-              },
-              npcs: {
-                ...current.npcs,
-                ...snapshot.npcs,
-              },
+              // Snapshot antigo não apaga ficha local mais nova
+              // (ex.: poção que o player acabou de beber).
+              characters: mergeSnapshotCharacters(
+                current.characters,
+                snapshot.characters,
+              ),
+              npcs: mergeSnapshotCharacters(current.npcs, snapshot.npcs),
               tab: snapshot.combatActive ? "combate" : current.tab,
             }));
 
@@ -379,6 +383,28 @@ function Mesa() {
       p2pRef.current = null;
     };
   }, [selfId, ch?.name, role]);
+    // Ficha do próprio player: qualquer mudança local (poção,
+    // equipar, gastar ponto, mudar de raça etc.) vai pelo canal
+    // confiável na hora. Antes ela só saía ao conectar, então o
+    // mestre continuava vendo o HP antigo depois da poção. Se o
+    // canal de um peer ainda não abriu, o onPeerReady envia a
+    // versão atual quando ele ficar pronto.
+    useEffect(() => {
+      if (!selfId || role === "mestre") return;
+      let previous = characterSyncFingerprint(
+        usePlatis.getState().characters[selfId],
+      );
+      return usePlatis.subscribe((state) => {
+        const next = nextOwnCharacterToPublish(previous, state);
+        if (!next) return;
+        previous = next.fingerprint;
+        const room = p2pRef.current;
+        if (!room) return;
+        for (const peer of room.peerList()) {
+          room.send({ type: "character", character: next.character }, peer.id);
+        }
+      });
+    }, [selfId, role]);
     useEffect(() => {
       const handleSkillSubmitted = (event: Event) => {
         const customEvent = event as CustomEvent<SkillP2PMessage>;

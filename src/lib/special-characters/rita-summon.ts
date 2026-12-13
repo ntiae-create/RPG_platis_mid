@@ -39,6 +39,10 @@ export const RITA_IDENTITY = {
   kind: "personagem-especial",
 } as const;
 
+/** Retrato próprio da Rita (mulher, tema temporal) — sem ele ela caía
+ * no retrato genérico de humano homem. */
+export const RITA_PORTRAIT = "/portraits/rita.jpg";
+
 /** Nível da Rita quando invocada (intermediário, por decisão do Jota). */
 export const RITA_LEVEL = 10;
 
@@ -354,7 +358,7 @@ export function ritaAscensaoDiscount(
    ESTADO DO BOTÃO "CHAMADO TEMPORAL" (painel de combate)
    ========================================================= */
 
-/** O que o botão "Chamado Temporal" mostra no painel do mestre. */
+/** O que o botão "Chamado Temporal" mostra no painel de combate (liberado para mestre e players). */
 export type RitaSummonButtonState = {
   /** Desabilitado quando não há combate ativo, a Rita já foi invocada
       nesta batalha ou as 3 participações do dia acabaram. */
