@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as CriarRouteImport } from './routes/criar'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as MesaRouteImport } from './routes/mesa'
+import { Route as ApiBackupRouteImport } from './routes/api/backup'
 import { Route as ApiRtcRouteImport } from './routes/api/rtc'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 
@@ -36,6 +37,11 @@ const MesaRoute = MesaRouteImport.update({
   path: '/mesa',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiBackupRoute = ApiBackupRouteImport.update({
+  id: '/api/backup',
+  path: '/api/backup',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiRtcRoute = ApiRtcRouteImport.update({
   id: '/api/rtc',
   path: '/api/rtc',
@@ -52,6 +58,7 @@ export interface FileRoutesByFullPath {
   '/criar': typeof CriarRoute
   '/login': typeof LoginRoute
   '/mesa': typeof MesaRoute
+  '/api/backup': typeof ApiBackupRoute
   '/api/rtc': typeof ApiRtcRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
 }
@@ -60,6 +67,7 @@ export interface FileRoutesByTo {
   '/criar': typeof CriarRoute
   '/login': typeof LoginRoute
   '/mesa': typeof MesaRoute
+  '/api/backup': typeof ApiBackupRoute
   '/api/rtc': typeof ApiRtcRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
 }
@@ -69,20 +77,36 @@ export interface FileRoutesById {
   '/criar': typeof CriarRoute
   '/login': typeof LoginRoute
   '/mesa': typeof MesaRoute
+  '/api/backup': typeof ApiBackupRoute
   '/api/rtc': typeof ApiRtcRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/criar' | '/login' | '/mesa' | '/api/rtc' | '/api/auth/$'
+  fullPaths:
+    | '/'
+    | '/criar'
+    | '/login'
+    | '/mesa'
+    | '/api/backup'
+    | '/api/rtc'
+    | '/api/auth/$'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/criar' | '/login' | '/mesa' | '/api/rtc' | '/api/auth/$'
+  to:
+    | '/'
+    | '/criar'
+    | '/login'
+    | '/mesa'
+    | '/api/backup'
+    | '/api/rtc'
+    | '/api/auth/$'
   id:
     | '__root__'
     | '/'
     | '/criar'
     | '/login'
     | '/mesa'
+    | '/api/backup'
     | '/api/rtc'
     | '/api/auth/$'
   fileRoutesById: FileRoutesById
@@ -92,6 +116,7 @@ export interface RootRouteChildren {
   CriarRoute: typeof CriarRoute
   LoginRoute: typeof LoginRoute
   MesaRoute: typeof MesaRoute
+  ApiBackupRoute: typeof ApiBackupRoute
   ApiRtcRoute: typeof ApiRtcRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
 }
@@ -126,6 +151,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof MesaRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/backup': {
+      id: '/api/backup'
+      path: '/api/backup'
+      fullPath: '/api/backup'
+      preLoaderRoute: typeof ApiBackupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/rtc': {
       id: '/api/rtc'
       path: '/api/rtc'
@@ -148,6 +180,7 @@ const rootRouteChildren: RootRouteChildren = {
   CriarRoute: CriarRoute,
   LoginRoute: LoginRoute,
   MesaRoute: MesaRoute,
+  ApiBackupRoute: ApiBackupRoute,
   ApiRtcRoute: ApiRtcRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
 }

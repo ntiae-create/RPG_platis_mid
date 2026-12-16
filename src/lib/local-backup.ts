@@ -176,7 +176,10 @@ export function restoreFromBackupText(text: string): RestoreResult {
  * demais para copiar de uma vez no celular.
  */
 
-export const BACKUP_PART_CHUNK = 6000;
+// 30 mil caracteres por parte: cabe numa mensagem de WhatsApp/e-mail e
+// reduz um save grande de dezenas de partes para poucas. A conferência
+// recusa parte cortada, então parte maior não arrisca perda silenciosa.
+export const BACKUP_PART_CHUNK = 30000;
 const PART_HEADER = /PLATIS-BACKUP\s+([0-9a-f]{8})\s+(\d+)\/(\d+)\s+([gz])/g;
 
 function fnv1a(text: string): string {
@@ -333,6 +336,64 @@ export async function restoreFromBackupParts(
     return {
       ok: false,
       error: "Não consegui ler o backup das partes. Confira se colou tudo inteiro.",
+    };
+  }
+}
+
+export type BackupPayload = {
+  /** Backup comprimido (gzip) em base64, inteiro, sem dividir em partes. */
+  payload: string;
+  kind: "g" | "z";
+  /** Código de conferência do payload. */
+  checksum: string;
+  totalKb: string;
+};
+
+/**
+ * Payload inteiro para guardar na conta (servidor do jogo). Mesmo formato
+ * das partes, sem fatiar: quem transporta é a rede, não a área de
+ * transferência — save com retratos personalizados passa de 300 mil
+ * caracteres e copiar isso na mão é inviável.
+ */
+export async function backupToPayload(
+  backup: PlatisBackupFile,
+): Promise<BackupPayload> {
+  const json = backupToCompactJsonString(backup);
+  const gz = await gzipText(json);
+  const payload = gz
+    ? bytesToBase64(gz)
+    : bytesToBase64(new TextEncoder().encode(json));
+  return {
+    payload,
+    kind: gz ? "g" : "z",
+    checksum: fnv1a(payload),
+    totalKb: backupTextSizeKb(payload),
+  };
+}
+
+/** Restaura a partir do payload da conta. Conferência errada não toca no estado. */
+export async function restoreFromBackupPayload(
+  payload: string,
+  kind: string,
+  checksum: string,
+): Promise<RestoreResult> {
+  if (!payload || fnv1a(payload) !== checksum) {
+    return {
+      ok: false,
+      error: "O backup da conta não confere. Guarde o backup de novo no aparelho antigo.",
+    };
+  }
+  try {
+    const bytes = base64ToBytes(payload);
+    const json =
+      kind === "g"
+        ? await gunzipText(bytes)
+        : new TextDecoder().decode(bytes);
+    return restoreFromBackupText(json);
+  } catch {
+    return {
+      ok: false,
+      error: "Não consegui ler o backup da conta.",
     };
   }
 }

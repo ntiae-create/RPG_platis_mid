@@ -66,9 +66,63 @@ test("texto inválido é rejeitado sem tocar no estado", () => {
 
 import {
   backupToParts,
+  backupToPayload,
   readBackupParts,
   restoreFromBackupParts,
+  restoreFromBackupPayload,
 } from "./local-backup.ts";
+
+test("payload da conta: save do tamanho do real (~336 mil caracteres) vai e volta idêntico", async () => {
+  const storage = fakeLocalStorage();
+  (globalThis as Record<string, unknown>).localStorage = storage;
+  // Retratos personalizados em data URI: base64 incompressível, como no
+  // save real que deu 56 partes de 6.000 caracteres.
+  const portrait = () => {
+    const bytes = new Uint8Array(55000);
+    for (let i = 0; i < bytes.length; i += 65536) {
+      crypto.getRandomValues(bytes.subarray(i, i + 65536));
+    }
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    }
+    return "data:image/jpeg;base64," + btoa(binary);
+  };
+  const save = {
+    state: {
+      characters: Array.from({ length: 4 }, (_, i) => ({
+        id: `c${i}`,
+        name: `Personagem ${i}`,
+        image: portrait(),
+      })),
+      accountUnlockedRaces: ["elfo", "aqua"],
+      chat: [{ from: "Ayles", text: "oi" }],
+    },
+    version: 1,
+  };
+  storage.setItem(GAME_SAVE_KEY, JSON.stringify(save));
+
+  const data = await backupToPayload(buildBackupObject());
+  assert.ok(
+    data.payload.length > 280_000 && data.payload.length < 420_000,
+    `payload com ${data.payload.length} caracteres`,
+  );
+
+  storage.clear();
+  assert.deepEqual(
+    await restoreFromBackupPayload(data.payload, data.kind, data.checksum),
+    { ok: true },
+  );
+  assert.deepEqual(JSON.parse(storage.getItem(GAME_SAVE_KEY)!), save);
+
+  // Conferência errada / payload cortado: recusa sem tocar no estado.
+  const before = storage.getItem(GAME_SAVE_KEY);
+  assert.equal(
+    (await restoreFromBackupPayload(data.payload.slice(0, -10), data.kind, data.checksum)).ok,
+    false,
+  );
+  assert.equal(storage.getItem(GAME_SAVE_KEY), before);
+});
 
 test("partes comprimidas: save grande exporta, limpa e restaura fora de ordem", async () => {
   const storage = fakeLocalStorage();

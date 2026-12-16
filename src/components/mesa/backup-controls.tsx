@@ -5,12 +5,14 @@ import {
   backupToCompactJsonString,
   backupToJsonString,
   backupToParts,
+  backupToPayload,
   buildBackupObject,
   defaultBackupFilename,
   parseBackupText,
   readBackupParts,
   restoreFromBackupObject,
   restoreFromBackupParts,
+  restoreFromBackupPayload,
   restoreFromBackupText,
   shareBackupFile,
   validateBackupPayload,
@@ -40,6 +42,93 @@ export function BackupControls({ variant = "panel", className }: Props) {
   const [importedPartsText, setImportedPartsText] = useState("");
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState("");
+
+  async function onSaveToAccount() {
+    setMessage(null);
+    setBusy(true);
+    try {
+      const data = await backupToPayload(buildBackupObject());
+      const res = await fetch("/api/backup", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          payload: data.payload,
+          kind: data.kind,
+          checksum: data.checksum,
+        }),
+      });
+      const body = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+      } | null;
+      if (!res.ok || !body?.ok) {
+        setMessage(
+          body?.error ??
+            "Não consegui guardar o backup na conta. Confira a internet e tente de novo.",
+        );
+        return;
+      }
+      setMessage(
+        `Backup guardado na sua conta (${data.totalKb}), no servidor do jogo. ` +
+          "No aparelho novo, entre com a mesma conta e toque em Restaurar da conta. " +
+          "Só desinstale depois de ver esta mensagem.",
+      );
+    } catch {
+      setMessage(
+        "Não consegui guardar o backup na conta. Confira a internet e tente de novo.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onRestoreFromAccount() {
+    setMessage(null);
+    setBusy(true);
+    try {
+      const res = await fetch("/api/backup");
+      const body = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+        payload?: string;
+        kind?: string;
+        checksum?: string;
+        updatedAt?: string;
+      } | null;
+      if (!res.ok || !body?.ok || !body.payload || !body.checksum) {
+        setMessage(
+          body?.error ?? "Não consegui buscar o backup da conta.",
+        );
+        return;
+      }
+      const when = body.updatedAt
+        ? new Date(body.updatedAt).toLocaleString("pt-BR")
+        : "";
+      if (
+        !window.confirm(
+          CONFIRM_TEXT + (when ? `\n\nBackup guardado em: ${when}` : ""),
+        )
+      ) {
+        setMessage("Restauração cancelada.");
+        return;
+      }
+      const result = await restoreFromBackupPayload(
+        body.payload,
+        body.kind ?? "g",
+        body.checksum,
+      );
+      if (!result.ok) {
+        setMessage(result.error);
+        return;
+      }
+      setMessage("Backup restaurado. Recarregando…");
+      window.location.reload();
+    } catch {
+      setMessage("Não consegui buscar o backup da conta. Confira a internet.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function onExport() {
     setMessage(null);
@@ -261,6 +350,24 @@ export function BackupControls({ variant = "panel", className }: Props) {
           size={btnSize}
           variant="secondary"
           disabled={busy}
+          onClick={() => void onSaveToAccount()}
+        >
+          Guardar backup na conta
+        </Button>
+        <Button
+          type="button"
+          size={btnSize}
+          variant="outline"
+          disabled={busy}
+          onClick={() => void onRestoreFromAccount()}
+        >
+          Restaurar da conta
+        </Button>
+        <Button
+          type="button"
+          size={btnSize}
+          variant="secondary"
+          disabled={busy}
           onClick={() => void onExportParts()}
         >
           Exportar em partes
@@ -428,8 +535,9 @@ export function BackupControls({ variant = "panel", className }: Props) {
       <p className="font-medium">Backup local</p>
       <p className="mt-1 text-xs text-muted">
         Exporta o salvamento da mesa e os comandos de skill personalizados.
-        Não altera login nem sessão. No app, prefira Exportar como texto e
-        guarde a cópia fora do aparelho.
+        Não altera login nem sessão. Para trocar de aparelho ou reinstalar,
+        use Guardar backup na conta: o backup fica no servidor do jogo,
+        ligado à sua conta, e volta com Restaurar da conta.
       </p>
       <div className="mt-3">{body}</div>
     </div>
