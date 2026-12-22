@@ -7,7 +7,26 @@ import { WorldBossCard } from "./world-boss-card";
 import { WorldBossCombatPanel } from "./world-boss-combat-panel";
 import { BOSSES, WORLD_BOSS_DETAILS } from "@/data/world";
 import type { Character, CombatEnemy, CombatLogEntry } from "@/data/types";
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, lazy, Suspense, Component, type ReactNode } from "react";
+import type { Arena3DToken } from "./arena-3d";
+
+// Arena 3D sob demanda: só carrega (three.js) quando a vista 3D abre.
+const Arena3D = lazy(() => import("./arena-3d"));
+
+/** Sem WebGL a vista 3D nem monta — fica na 2D (mesmo padrão do dado). */
+function supportsWebGLArena(): boolean {
+  try {
+    const canvas = document.createElement("canvas");
+    return Boolean(window.WebGLRenderingContext && (canvas.getContext("webgl2") || canvas.getContext("webgl")));
+  } catch { return false; }
+}
+
+/** Se a arena 3D falhar mesmo assim, cai para a 2D sem derrubar a aba. */
+class Arena3DErrorBoundary extends Component<{ children: ReactNode; fallback: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() { return this.state.failed ? this.props.fallback : this.props.children; }
+}
 import { Droplet, Eye, EyeOff, Feather } from "lucide-react";
 import { PassiveIndicators } from "./passive-indicators";
 import { listPassiveVisuals, combatIsHidden, combatIsRevealed, classCacadorRastroReveals, classBatedorDetects, COMPANION_RANKS, ARMADILHA_TIPOS, classArmadilheiroTraps, classArmadilheiroPendings, classNecromanteAlmas, classNecromanteServos, classNecromanteCorpses, INVOCADOR_CREATURES, INVOCADOR_SUMMON_MP_COST, INVOCADOR_MAX_STACKS, INVOCADOR_ALEISTER_LEVEL, INVOCADOR_ALEISTER_ID, classInvocadorCreature, classInvocadorStacks, classInvocadorLast, classInvocadorSummons, ARTIFICE_PROJECTS, ARTIFICE_PROJECT_MP_COST, ARTIFICE_ENGENHOCA_TIER, classArtificeCompleted, classArtificeProjects, classArtificeCanCreate, DUELISTA_CLONE_EST_COST, classDuelistaDomain, classDuelistaCanInteract, classDuelistaStacks, classDuelistaCapacity, classDuelistaClone, classDuelistaCanCreateClone, XAMA_SPIRITS, classXamaSpirit } from "@/lib/passives";
@@ -83,6 +102,12 @@ type ArenaToken = {
   /** Fração de HP (0–1) para a barrinha embaixo do token; null sem HP conhecido. */
   hpPct: number | null;
   pos: ArenaPos;
+  /** Peça da vista 3D (kit/rita/boss/comum) e dados do desenho. */
+  piece: string;
+  raceId: string | null;
+  classId: string | null;
+  affinityId: string | null;
+  down: boolean;
 };
 
 type ArenaGridProps = {
@@ -452,6 +477,19 @@ const nextTurn = usePlatis((s) => s.nextTurn);
   const [previewSkillId, setPreviewSkillId] = useState<string | null>(null);
   // Vista da arena: inclinada em perspectiva (2.5D, padrão) ou de cima.
   const [arenaView, setArenaView] = useState<ArenaView>("2.5d");
+  // Vista da arena: 2D (atual, reserva) ou 3D tabuleiro de xadrez.
+  // Preferência salva no aparelho; sem WebGL fica na 2D com aviso.
+  const [arenaMode, setArenaMode] = useState<"2d" | "3d">(() => {
+    try { return localStorage.getItem("platis-arena-mode") === "3d" ? "3d" : "2d"; }
+    catch { return "2d"; }
+  });
+  const [webglOk, setWebglOk] = useState(true);
+  useEffect(() => { setWebglOk(supportsWebGLArena()); }, []);
+  const chooseArenaMode = (mode: "2d" | "3d") => {
+    setArenaMode(mode);
+    try { localStorage.setItem("platis-arena-mode", mode); } catch { /* sem storage, vale na sessão */ }
+  };
+  const show3d = arenaMode === "3d" && webglOk;
   const slots = usePlatis((s) => s.slots);
   const attackerId = usePlatis((s) => s.attackerId);
   const defenderId = usePlatis((s) => s.defenderId);
@@ -718,6 +756,20 @@ const nextTurn = usePlatis((s) => s.nextTurn);
         isBoss: id === BOSS_PARTICIPANT_ID,
         hpPct: maxHp > 0 ? hp / maxHp : null,
         pos: positionOrDefault(id),
+        piece: id === BOSS_PARTICIPANT_ID
+          ? (worldBossCombat?.bossId ?? "boss")
+          : characters[id] && isSpecialRita(characters[id])
+            ? "rita"
+            : characters[id]
+              ? (getCharacterKit(characters[id])?.matchName.split(" ")[0] ?? "comum")
+              : "comum",
+        raceId: (characters[id]?.raceId
+          ?? ["goblin", "orc", "morto-vivo", "lizard", "vampiro", "dragonoide", "lupino", "oni", "gigante", "anao", "elfo"]
+            .find((r) => fighter.name.toLowerCase().includes(r))
+          ?? null) as string | null,
+        classId: (characters[id]?.classId ?? null) as string | null,
+        affinityId: (characters[id]?.affinityId ?? null) as string | null,
+        down: hp <= 0,
       } satisfies ArenaToken;
     })
     .filter((t): t is ArenaToken => t !== null);
@@ -783,6 +835,20 @@ const nextTurn = usePlatis((s) => s.nextTurn);
                       ? `Você move: ${ownName}`
                       : "Você move só o seu personagem"}
                 </span>
+                <div className="flex overflow-hidden rounded-md ring-1 ring-line" role="group" aria-label="Vista da arena">
+                  {(["2d", "3d"] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      aria-pressed={arenaMode === mode}
+                      onClick={() => chooseArenaMode(mode)}
+                      className={`min-h-10 px-3 text-xs font-semibold lg:min-h-8 ${arenaMode === mode ? "bg-raised text-ink" : "text-muted"}`}
+                    >
+                      {mode === "2d" ? "2D" : "3D"}
+                    </button>
+                  ))}
+                </div>
+                {!show3d && (
                 <Button
                   size="sm"
                   variant="secondary"
@@ -794,6 +860,7 @@ const nextTurn = usePlatis((s) => s.nextTurn);
                 >
                   Vista: {arenaView === "2.5d" ? "2.5D" : "de cima"}
                 </Button>
+                )}
               </div>
             </div>
 
@@ -856,6 +923,44 @@ const nextTurn = usePlatis((s) => s.nextTurn);
             {/* O grid agora é o ArenaGrid: vista 2.5D (piso inclinado,
                 tokens voadores flutuando) ou de cima. O clique cai na
                 casa certa porque cada casa é um elemento próprio. */}
+            {arenaMode === "3d" && !webglOk && (
+              <p className="mt-2 text-center text-[11px] text-muted">
+                Este aparelho não tem WebGL para a arena 3D — mostrando a vista 2D.
+              </p>
+            )}
+            {show3d ? (
+              <div className="mx-auto mt-2 w-full max-w-[760px]">
+                <Arena3DErrorBoundary fallback={
+                  <p className="p-4 text-center text-sm text-muted">
+                    A arena 3D não abriu neste aparelho — toque em 2D para continuar na vista atual.
+                  </p>
+                }>
+                  <Suspense fallback={<p className="p-4 text-center text-sm text-muted">Montando o tabuleiro 3D…</p>}>
+                    <Arena3D
+                      tokens={arenaTokens as Arena3DToken[]}
+                      highlights={highlightByCell}
+                      clickEnabled={canClickCells || trapMode}
+                      onTokenClick={(id) => {
+                        if (canMoveHere(id)) setMovingParticipantId(id);
+                        else select("defender", id);
+                      }}
+                      onCellClick={(x, y) => {
+                        if (trapMode && attacker && "classId" in attacker && attacker.classId === "armadilheiro") {
+                          prepareArmadilha(attacker.id, x, y);
+                          setTrapMode(false);
+                          return;
+                        }
+                        if (!movingParticipantId) return;
+                        sendCombatMove(movingParticipantId, x, y);
+                      }}
+                    />
+                  </Suspense>
+                </Arena3DErrorBoundary>
+                <p className="mt-1 text-center text-[10px] text-muted">
+                  Arraste para girar · pinça para zoom · toque numa peça para selecionar e numa casa acesa para mover
+                </p>
+              </div>
+            ) : (
             <ArenaGrid
               arenaImage={selectedArena}
               view={arenaView}
@@ -872,6 +977,7 @@ const nextTurn = usePlatis((s) => s.nextTurn);
               }}
               clickEnabled={canClickCells || trapMode}
             />
+            )}
 
             {/* Armadilheiro — Armadilha Mortal: as casas armadas são
                 escondidas dos jogadores; só o mestre vê (selo em
