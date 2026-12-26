@@ -14,6 +14,7 @@ import type { MesaTab } from "@/lib/store";
 import { usePlatis } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { BackupControls } from "@/components/mesa/backup-controls";
+import { formatPlatisDay } from "@/data/calendar";
 
 const TABS: { id: MesaTab; label: string; icon: typeof Map; master?: boolean }[] = [
   { id: "personagem", label: "Personagem", icon: UserRound },
@@ -39,6 +40,7 @@ export function MesaShell({
   sidebar?: ReactNode;
 }) {
   const role = usePlatis((s) => s.role);
+  const platisDate = usePlatis((s) => s.platisDate);
   const tab = usePlatis((s) => s.tab);
   const setTab = usePlatis((s) => s.setTab);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -64,6 +66,14 @@ export function MesaShell({
               na folha "Mais" da barra inferior. */}
           <BackupControls variant="discreet" className="mt-1 hidden lg:block" />
         </div>
+        <p className="shrink-0 text-right leading-tight">
+          <span className="block text-xs font-medium">
+            {formatPlatisDay(platisDate)}
+          </span>
+          <span className="block text-[11px] text-muted">
+            Ano {platisDate.year}
+          </span>
+        </p>
         <nav className="hidden items-center gap-1 lg:flex">
           {tabs.map((t) => (
             <button

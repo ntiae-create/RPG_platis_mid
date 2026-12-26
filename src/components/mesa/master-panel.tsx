@@ -1,13 +1,13 @@
 import {
   BellRing,
   Bot,
+  CalendarDays,
   Coins,
   Crosshair,
   Dices,
   FileText,
   Globe2,
   HeartPulse,
-  Map,
   MessageCircle,
   Package,
   Puzzle,
@@ -24,6 +24,7 @@ import { SKILL_COMMANDS, SKILL_COMMAND_CATEGORIES } from "@/data/skill-commands"
 import { STATUS_EFFECTS } from "@/data/types";
 import { RACES } from "@/data/races";
 import { RaceItemPicker } from "@/components/mesa/race-item-picker";
+import { CalendarPanel } from "@/components/mesa/calendar-panel";
 import { CLASSES } from "@/data/classes";
 import { AFFINITIES } from "@/data/affinities";
 import { createCharacter } from "@/lib/stats";
@@ -36,7 +37,7 @@ type MasterSection =
   | "comunicacao"
   | "missoes"
   | "npcs"
-  | "mapa"
+  | "calendario"
   | "combate"
   | "itens"
   | "economia"
@@ -52,7 +53,7 @@ const SECTIONS = [
   { id: "comunicacao", label: "Comandos de habilidades", icon: MessageCircle, desc: "Catálogo, sintaxe e efeitos das habilidades." },
   { id: "missoes", label: "Missões", icon: ScrollText, desc: "Crie e controle missões." },
   { id: "npcs", label: "NPCs", icon: Bot, desc: "Crie e gerencie NPCs." },
-  { id: "mapa", label: "Mapa do Mestre", icon: Map, desc: "Locais, marcadores e visibilidade." },
+  { id: "calendario", label: "Calendário", icon: CalendarDays, desc: "Ano de 333 dias: pares de meses, feriados e a data da campanha." },
   { id: "combate", label: "Combate", icon: Swords, desc: "Turnos, efeitos, dano e cura." },
   { id: "itens", label: "Itens e Inventário", icon: Package, desc: "Itens, equipamentos e inventários." },
   { id: "economia", label: "Economia", icon: Coins, desc: "Moedas, recompensas e saldos." },
@@ -1835,6 +1836,24 @@ const updateCombatEnemySkill = usePlatis((s) => s.updateCombatEnemySkill);
             </div>
           ))}
         </div>
+      </div>
+    );
+  }
+
+  if (section === "calendario") {
+    return (
+      <div className="space-y-4">
+        <Button variant="ghost" onClick={() => setSection(null)}>
+          ← Menu do Mestre
+        </Button>
+        <div>
+          <h2 className="font-display text-3xl">Calendário</h2>
+          <p className="mt-1 text-sm text-muted">
+            O ano de Platis tem 333 dias. Os meses andam em pares; os
+            feriados ficam fora do calendário.
+          </p>
+        </div>
+        <CalendarPanel />
       </div>
     );
   }

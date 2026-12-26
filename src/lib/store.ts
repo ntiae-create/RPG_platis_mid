@@ -107,6 +107,12 @@ import {
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { STATUS_EFFECTS } from "@/data/types";
+import {
+  DEFAULT_PLATIS_DATE,
+  advancePlatisDate,
+  isPlatisDate,
+  type PlatisDate,
+} from "@/data/calendar";
 import type { StatusEffectInstance } from "@/data/types";
 import type {
   Character,
@@ -648,6 +654,11 @@ type AppState = {
   completeQuest: (questId: string, characterId: string) => void;
   quests: Quest[];
   syncQuests: (quests: Quest[]) => void;
+  /** Data atual da campanha no calendário de Platis (ano de 333 dias). */
+  platisDate: PlatisDate;
+  advancePlatisDay: () => void;
+  setPlatisDate: (date: PlatisDate) => void;
+  syncPlatisDate: (date: PlatisDate) => void;
   activeMasterEventId: string | null;
 
   setRole: (role: Role) => void;
@@ -911,6 +922,7 @@ function empty(): Pick<
   | "masterEvents"
   | "activeMasterEventId"
   | "quests"
+  | "platisDate"
 > {
   return {
     version: SAVE_VERSION,
@@ -967,6 +979,7 @@ function empty(): Pick<
     trap: null,
     masterEvents: [],
     quests: [],
+    platisDate: { ...DEFAULT_PLATIS_DATE },
     activeMasterEventId: null,
   };
 }
@@ -1845,6 +1858,14 @@ export const usePlatis = create<AppState>()(
       setTab: (tab) => set({ tab }),
 
       syncQuests: (quests) => set({ quests }),
+      advancePlatisDay: () =>
+        set((s) => ({ platisDate: advancePlatisDate(s.platisDate) })),
+      setPlatisDate: (date) => {
+        if (isPlatisDate(date)) set({ platisDate: date });
+      },
+      syncPlatisDate: (date) => {
+        if (isPlatisDate(date)) set({ platisDate: date });
+      },
       createQuest: (quest) =>
         set((s) => ({ quests: [...s.quests, quest] })),
       updateQuest: (id, updates) =>
@@ -10089,6 +10110,7 @@ export const usePlatis = create<AppState>()(
         characters: s.characters,
         npcs: s.npcs,
         quests: s.quests,
+        platisDate: s.platisDate,
         slots: s.slots,
         masterId: s.masterId,
         movementLocked: s.movementLocked,

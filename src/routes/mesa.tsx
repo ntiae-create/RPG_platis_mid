@@ -110,6 +110,8 @@ function Mesa() {
   const patchCharacter = usePlatis((s) => s.patchCharacter);
   const quests = usePlatis((s) => s.quests);
   const syncQuests = usePlatis((s) => s.syncQuests);
+  const platisDate = usePlatis((s) => s.platisDate);
+  const syncPlatisDate = usePlatis((s) => s.syncPlatisDate);
 
   useEffect(() => {
     if (!selfId) nav({ to: "/criar" });
@@ -133,6 +135,12 @@ function Mesa() {
         if (role === "mestre") {
           p2pRef.current?.send(
             { type: "quests-sync", quests: usePlatis.getState().quests },
+            peerId,
+          );
+        }
+        if (role === "mestre") {
+          p2pRef.current?.send(
+            { type: "calendar-sync", platisDate: usePlatis.getState().platisDate },
             peerId,
           );
         }
@@ -313,9 +321,12 @@ function Mesa() {
         }
 
         if (channel === "reliable" && typeof data === "object" && data !== null && "type" in data) {
-          const message = data as { type: string; quests?: import("@/lib/store").Quest[]; questId?: string; characterId?: string; accept?: boolean };
+          const message = data as { type: string; quests?: import("@/lib/store").Quest[]; platisDate?: unknown; questId?: string; characterId?: string; accept?: boolean };
           if (message.type === "quests-sync" && role !== "mestre" && Array.isArray(message.quests)) {
             syncQuests(message.quests);
+          }
+          if (message.type === "calendar-sync" && role !== "mestre") {
+            syncPlatisDate(message.platisDate as never);
           }
           if (message.type === "quest-response" && role === "mestre" && message.questId && message.characterId && typeof message.accept === "boolean") {
             usePlatis.getState().respondToQuest(message.questId, message.characterId, message.accept);
@@ -487,6 +498,11 @@ function Mesa() {
     if (role !== "mestre" || !p2pRef.current) return;
     p2pRef.current.send({ type: "quests-sync", quests });
   }, [quests, role, p2pConnected]);
+
+  useEffect(() => {
+    if (role !== "mestre" || !p2pRef.current) return;
+    p2pRef.current.send({ type: "calendar-sync", platisDate });
+  }, [platisDate, role, p2pConnected]);
 
   useEffect(() => {
     if (role !== "mestre" || !p2pConnected || !p2pRef.current) return;
